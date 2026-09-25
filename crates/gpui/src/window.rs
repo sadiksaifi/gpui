@@ -5439,11 +5439,39 @@ impl Window {
         corner_radii: Corners<Pixels>,
         shadows: &[BoxShadow],
     ) {
+        self.paint_drop_shadows_impl(bounds, corner_radii, shadows, false);
+    }
+
+    /// Paint the drop shadows from `shadows` like [`Self::paint_drop_shadows`], clipped out
+    /// of the element's rounded bounds so a translucent element does not show its own shadow.
+    ///
+    /// This method should only be called as part of the paint phase of element drawing.
+    pub fn paint_drop_shadows_outside(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        corner_radii: Corners<Pixels>,
+        shadows: &[BoxShadow],
+    ) {
+        self.paint_drop_shadows_impl(bounds, corner_radii, shadows, true);
+    }
+
+    fn paint_drop_shadows_impl(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        corner_radii: Corners<Pixels>,
+        shadows: &[BoxShadow],
+        outside_only: bool,
+    ) {
         self.invalidator.debug_assert_paint();
 
         let scale_factor = self.scale_factor();
         let content_mask = self.snapped_content_mask();
         let opacity = self.element_opacity();
+        let (element_bounds, element_corner_radii) = if outside_only {
+            (self.cover_bounds(bounds), corner_radii.scale(scale_factor))
+        } else {
+            (Bounds::default(), Corners::default())
+        };
         for shadow in shadows {
             if shadow.inset {
                 continue;
@@ -5465,7 +5493,9 @@ impl Window {
                 shape_bounds,
                 shape_corner_radii: corner_radii.scale(scale_factor),
                 inset: false.into(),
-                pad: 0,
+                outside_only: outside_only.into(),
+                element_bounds,
+                element_corner_radii,
             });
         }
     }
@@ -5510,7 +5540,9 @@ impl Window {
                 shape_bounds: self.cover_bounds(hole),
                 shape_corner_radii: hole_corner_radii.scale(scale_factor),
                 inset: true.into(),
-                pad: 0,
+                outside_only: false.into(),
+                element_bounds: Bounds::default(),
+                element_corner_radii: Corners::default(),
             });
         }
     }

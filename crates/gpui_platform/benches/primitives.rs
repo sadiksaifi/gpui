@@ -326,7 +326,9 @@ fn insert_primitives(scene: &mut Scene, rectangles: &[Rectangle]) {
                 shape_bounds: bounds,
                 shape_corner_radii: Corners::all(gpui::ScaledPixels(4.)),
                 inset: false.into(),
-                pad: 0,
+                outside_only: false.into(),
+                element_bounds: Bounds::default(),
+                element_corner_radii: Corners::default(),
             }),
             Kind::Underline => scene.insert_primitive(gpui::Underline {
                 order: 0,

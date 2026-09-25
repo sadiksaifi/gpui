@@ -121,6 +121,56 @@ fn quads_draw_with_distinct_colors() -> Result<()> {
 }
 
 #[test]
+fn outside_only_drop_shadow_clears_the_element_interior() -> Result<()> {
+    let mut renderer = headless_renderer()?;
+    let square = |origin: f32, side: f32| Bounds {
+        origin: Point {
+            x: origin.into(),
+            y: origin.into(),
+        },
+        size: Size {
+            width: side.into(),
+            height: side.into(),
+        },
+    };
+    let mut render = |outside_only: bool| {
+        let mut scene = Scene::default();
+        scene.insert_primitive(gpui::Shadow {
+            order: 0,
+            blur_radius: ScaledPixels(0.),
+            bounds: square(8., 48.),
+            corner_radii: Corners::default(),
+            content_mask: ContentMask {
+                bounds: square(0., 64.),
+            },
+            color: gpui::white(),
+            shape_bounds: square(8., 48.),
+            shape_corner_radii: Corners::default(),
+            inset: false.into(),
+            outside_only: outside_only.into(),
+            element_bounds: square(16., 32.),
+            element_corner_radii: Corners::default(),
+        });
+        scene.finish();
+        renderer.render_scene_to_image(&scene, device_size(64, 64))
+    };
+
+    // The shadow is white over a cleared target, which is black or transparent depending
+    // on the renderer, so the red channel tells shadow from background.
+    let red = |image: &image::RgbaImage, x, y| image.get_pixel(x, y).0[0];
+    let full = render(false)?;
+    assert_eq!(red(&full, 32, 32), 255);
+    assert_eq!(red(&full, 10, 32), 255);
+
+    let outside = render(true)?;
+    assert_eq!(red(&outside, 32, 32), 0);
+    assert_eq!(red(&outside, 17, 32), 0);
+    assert_eq!(red(&outside, 10, 32), 255);
+    assert_eq!(red(&outside, 14, 32), 255);
+    Ok(())
+}
+
+#[test]
 fn images_have_each_requested_size() -> Result<()> {
     let mut renderer = headless_renderer()?;
     let mut scene = Scene::default();

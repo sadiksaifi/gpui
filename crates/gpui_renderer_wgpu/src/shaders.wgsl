@@ -1041,7 +1041,10 @@ struct Shadow {
     shape_corner_radii: Corners,
     // 0 = drop shadow, 1 = inset shadow.
     inset: u32,
-    pad: u32, // align to 8 bytes
+    // 1 = clip a drop shadow out of `element_bounds`.
+    outside_only: u32,
+    element_bounds: Bounds,
+    element_corner_radii: Corners,
 }
 
 struct ShadowVarying {
@@ -1059,8 +1062,11 @@ struct ShadowVarying {
     @location(7) @interpolate(flat) corner_radii: vec4<f32>,
     @location(8) @interpolate(flat) shape_bounds: vec4<f32>,
     @location(9) @interpolate(flat) shape_corner_radii: vec4<f32>,
-    // The blur radius, and whether the shadow is inset.
-    @location(10) @interpolate(flat) blur_radius_and_inset: vec2<f32>,
+    // The blur radius, whether the shadow is inset, and whether a drop shadow is
+    // clipped out of the element.
+    @location(10) @interpolate(flat) blur_radius_and_flags: vec3<f32>,
+    @location(11) @interpolate(flat) element_bounds: vec4<f32>,
+    @location(12) @interpolate(flat) element_corner_radii: vec4<f32>,
 }
 
 struct PreparedBlurredRoundedRect {
@@ -1147,15 +1153,21 @@ fn vs_shadow(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index) ins
     out.corner_radii = corners_to_vec4(shadow.corner_radii);
     out.shape_bounds = vec4<f32>(shadow.shape_bounds.origin, shadow.shape_bounds.size);
     out.shape_corner_radii = corners_to_vec4(shadow.shape_corner_radii);
-    out.blur_radius_and_inset = vec2<f32>(shadow.blur_radius, f32(shadow.inset));
+    out.blur_radius_and_flags =
+        vec3<f32>(shadow.blur_radius, f32(shadow.inset), f32(shadow.outside_only));
+    out.element_bounds = vec4<f32>(shadow.element_bounds.origin, shadow.element_bounds.size);
+    out.element_corner_radii = corners_to_vec4(shadow.element_corner_radii);
     return out;
 }
 
 @fragment
 fn fs_shadow(input: ShadowVarying) -> @location(0) vec4<f32> {
     var shadow: Shadow;
-    shadow.blur_radius = input.blur_radius_and_inset.x;
-    shadow.inset = u32(input.blur_radius_and_inset.y);
+    shadow.blur_radius = input.blur_radius_and_flags.x;
+    shadow.inset = u32(input.blur_radius_and_flags.y);
+    shadow.outside_only = u32(input.blur_radius_and_flags.z);
+    shadow.element_bounds = Bounds(input.element_bounds.xy, input.element_bounds.zw);
+    shadow.element_corner_radii = vec4_to_corners(input.element_corner_radii);
     shadow.bounds = Bounds(input.bounds.xy, input.bounds.zw);
     shadow.corner_radii = vec4_to_corners(input.corner_radii);
     shadow.shape_bounds = Bounds(input.shape_bounds.xy, input.shape_bounds.zw);
@@ -1178,6 +1190,10 @@ fn fs_shadow(input: ShadowVarying) -> @location(0) vec4<f32> {
         alpha = 1.0 - alpha;
         let element_distance = quad_sdf(input.position.xy, shadow.bounds, shadow.corner_radii);
         alpha *= saturate(0.5 - element_distance);
+    } else if (shadow.outside_only != 0u) {
+        let element_distance = quad_sdf(input.position.xy, shadow.element_bounds,
+                                        shadow.element_corner_radii);
+        alpha *= saturate(element_distance + 0.5);
     }
 
     return blend_color(input.color, alpha);

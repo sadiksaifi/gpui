@@ -1018,7 +1018,11 @@ pub struct Shadow {
     pub shape_bounds: Bounds<ScaledPixels>,
     pub shape_corner_radii: Corners<ScaledPixels>,
     pub inset: PaddedBool32,
-    pub pad: u32, // align to 8 bytes
+    /// Clips a drop shadow out of `element_bounds` and `element_corner_radii`, so a
+    /// translucent element does not show its own shadow. Inset shadows ignore it.
+    pub outside_only: PaddedBool32,
+    pub element_bounds: Bounds<ScaledPixels>,
+    pub element_corner_radii: Corners<ScaledPixels>,
 }
 
 impl From<Shadow> for Primitive {
