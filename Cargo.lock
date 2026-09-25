@@ -2236,6 +2236,8 @@ dependencies = [
  "gpui_platform_windows",
  "gpui_renderer_wgpu",
  "image",
+ "objc2 0.6.5",
+ "raw-window-handle",
 ]
 
 [[package]]

@@ -1386,9 +1386,9 @@ fn update_accessibility_focus(window_state: &Rc<Mutex<MacWindowState>>, is_first
             return;
         };
         let is_focused = is_first_responder && lock.native_window().isKeyWindow();
-        lock.accesskit_adapter
+        lock.accesskit
             .as_mut()
-            .and_then(|adapter| adapter.update_view_focus_state(is_focused))
+            .and_then(|host| host.adapter.update_view_focus_state(is_focused))
     };
     if let Some(events) = events {
         events.raise();

@@ -87,6 +87,10 @@ gpui_platform_macos.workspace = true
 [target.'cfg(target_os = "ios")'.dependencies]
 gpui_platform_ios.workspace = true
 
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+objc2.workspace = true
+raw-window-handle.workspace = true
+
 [target.'cfg(target_os = "windows")'.dependencies]
 gpui_platform_windows.workspace = true
 gpui = { workspace = true, features = ["windows-manifest"] }
