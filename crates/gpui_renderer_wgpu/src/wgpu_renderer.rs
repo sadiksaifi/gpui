@@ -1,3 +1,4 @@
+use crate::wgpu_backdrop::BackdropRenderer;
 use crate::{CompositorGpuHint, DeviceErrorState, WgpuAtlas, WgpuContext};
 use anyhow::{Context as _, Result};
 use bytemuck::{Pod, Zeroable};
@@ -204,6 +205,7 @@ struct WgpuResources {
     globals_buffer: wgpu::Buffer,
     globals_bind_group: wgpu::BindGroup,
     instance_data: InstanceData,
+    backdrop: BackdropRenderer,
 }
 
 struct CachedTextureBindGroup {
@@ -518,8 +520,11 @@ impl WgpuRenderer {
             );
         }
 
+        // Backdrop filters copy from the frame they draw to.
+        let usage = wgpu::TextureUsages::RENDER_ATTACHMENT
+            | (surface_caps.usages & wgpu::TextureUsages::COPY_SRC);
         let surface_config = wgpu::SurfaceConfiguration {
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            usage,
             format: formats.texture,
             color_space: wgpu::SurfaceColorSpace::Auto,
             width: clamped_width.max(1),
@@ -1212,9 +1217,14 @@ impl WgpuRenderer {
             format: Some(SurfaceFormats::of(&self.surface_config).view),
             ..Default::default()
         });
-        if let Err(error) =
-            core.render_frame(scene, &frame_view, size, wgpu::Color::TRANSPARENT, None)
-        {
+        if let Err(error) = core.render_frame(
+            scene,
+            &frame.texture,
+            &frame_view,
+            size,
+            wgpu::Color::TRANSPARENT,
+            None,
+        ) {
             log::error!("{error:#}");
             return false;
         }
@@ -1328,6 +1338,7 @@ impl WgpuRendererCore {
             ],
         });
         let max_texture_size = device.limits().max_texture_dimension_2d;
+        let backdrop = BackdropRenderer::new(&device, target_format);
 
         Self {
             resources: WgpuResources {
@@ -1340,6 +1351,7 @@ impl WgpuRendererCore {
                 globals_buffer,
                 globals_bind_group,
                 instance_data,
+                backdrop,
             },
             atlas,
             gamma_offset,
@@ -1376,6 +1388,7 @@ impl WgpuRendererCore {
             self.dual_source_blending,
             self.uses_texture_instance_data,
         );
+        self.resources.backdrop = BackdropRenderer::new(&self.resources.device, surface_format);
     }
 
     fn resources_mut(&mut self) -> &mut WgpuResources {
@@ -1385,6 +1398,7 @@ impl WgpuRendererCore {
     fn render_frame(
         &mut self,
         scene: &Scene,
+        target: &wgpu::Texture,
         target_view: &wgpu::TextureView,
         size: Size<DevicePixels>,
         clear_color: wgpu::Color,
@@ -1416,7 +1430,7 @@ impl WgpuRendererCore {
             bytemuck::bytes_of(&gamma_params),
         );
 
-        self.record_frame(scene, target_view, size, clear_color, queries)
+        self.record_frame(scene, target, target_view, size, clear_color, queries)
             .inspect_err(|_| {
                 // Queue writes are staged before encoding; flush them even if the frame fails.
                 self.resources.queue.submit(std::iter::empty());
@@ -1426,6 +1440,7 @@ impl WgpuRendererCore {
     fn record_frame(
         &mut self,
         scene: &Scene,
+        target: &wgpu::Texture,
         frame_view: &wgpu::TextureView,
         size: Size<DevicePixels>,
         clear_color: wgpu::Color,
@@ -1462,6 +1477,10 @@ impl WgpuRendererCore {
             bytemuck::bytes_of(&globals),
         );
         self.prepare_texture_bind_groups(scene);
+        let resources = &mut self.resources;
+        resources
+            .backdrop
+            .prepare(&resources.device, &resources.queue, scene, target);
         self.ensure_depth_texture(size);
         let depth_view = &self
             .depth_texture
@@ -1481,40 +1500,60 @@ impl WgpuRendererCore {
                 });
 
         {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("main_pass"),
-                timestamp_writes: queries
-                    .as_deref_mut()
-                    .and_then(|queries| queries.timestamp_writes()),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: frame_view,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(clear_color),
-                        store: wgpu::StoreOp::Store,
-                    },
-                    depth_slice: None,
-                })],
-                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: depth_view,
-                    depth_ops: Some(wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(0.0),
-                        store: wgpu::StoreOp::Discard,
-                    }),
-                    stencil_ops: None,
-                }),
-                ..Default::default()
-            });
-            if let Some(queries) = queries.as_deref_mut() {
-                queries.pass_began(&mut pass);
-            }
-            pass.set_bind_group(0, &self.resources().globals_bind_group, &[]);
+            // Backdrop filters split the frame into segments. Each filter reads what the
+            // segments before it drew, so a segment's opaque quads can only be drawn up
+            // front within its own render pass.
+            let begin_segment = |encoder: &'_ mut wgpu::CommandEncoder,
+                                 queries: &mut Option<&mut (dyn FrameQueries + 'static)>,
+                                 segment: usize,
+                                 load: wgpu::LoadOp<wgpu::Color>| {
+                let mut pass = encoder
+                    .begin_render_pass(&wgpu::RenderPassDescriptor {
+                        label: Some("main_pass"),
+                        timestamp_writes: queries
+                            .as_deref_mut()
+                            .and_then(|queries| queries.timestamp_writes()),
+                        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                            view: frame_view,
+                            resolve_target: None,
+                            ops: wgpu::Operations {
+                                load,
+                                store: wgpu::StoreOp::Store,
+                            },
+                            depth_slice: None,
+                        })],
+                        depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                            view: depth_view,
+                            depth_ops: Some(wgpu::Operations {
+                                load: wgpu::LoadOp::Clear(0.0),
+                                store: wgpu::StoreOp::Discard,
+                            }),
+                            stencil_ops: None,
+                        }),
+                        ..Default::default()
+                    })
+                    .forget_lifetime();
+                if let Some(queries) = queries.as_deref_mut() {
+                    queries.pass_began(&mut pass);
+                }
+                pass.set_bind_group(0, &self.resources().globals_bind_group, &[]);
 
-            self.draw_instances(
-                &instance_bindings.quads,
-                &self.resources().pipelines.opaque_quads,
-                instance_range(0..scene.quads.len()),
-                &mut pass,
+                // The shader draws quad `quad_count - 1 - instance`, front to back.
+                let quads = segment_quads(scene, segment);
+                let quad_count = scene.quads.len();
+                self.draw_instances(
+                    &instance_bindings.quads,
+                    &self.resources().pipelines.opaque_quads,
+                    instance_range(quad_count - quads.end..quad_count - quads.start),
+                    &mut pass,
+                );
+                pass
+            };
+            let mut pass = begin_segment(
+                &mut encoder,
+                &mut queries,
+                0,
+                wgpu::LoadOp::Clear(clear_color),
             );
 
             let viewport_width = size.width.0 as f32;
@@ -1540,6 +1579,30 @@ impl WgpuRendererCore {
                 );
 
                 match batch {
+                    PrimitiveBatch::BackdropFilters(range) => {
+                        if let Some(queries) = queries.as_deref_mut() {
+                            queries.pass_ending(&mut pass);
+                        }
+                        drop(pass);
+                        for index in range.clone() {
+                            self.resources().backdrop.encode(
+                                &mut encoder,
+                                &mut queries,
+                                target,
+                                frame_view,
+                                index,
+                                &scene.backdrop_filters[index],
+                            );
+                        }
+                        pass = begin_segment(
+                            &mut encoder,
+                            &mut queries,
+                            range.end,
+                            wgpu::LoadOp::Load,
+                        );
+                        // The new pass starts with the full viewport.
+                        continue;
+                    }
                     PrimitiveBatch::Quads(range) => {
                         quad_cursor += range.len() as u32;
                         self.draw_instances(
@@ -2647,12 +2710,11 @@ impl WgpuHeadlessRenderer {
     ) -> anyhow::Result<()> {
         self.check_gpu_errors()?;
         self.ensure_render_target(size)?;
-        let view = self
+        let render_target = self
             .render_target
             .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("Headless render target was not created"))?
-            .view
-            .clone();
+            .ok_or_else(|| anyhow::anyhow!("Headless render target was not created"))?;
+        let (texture, view) = (render_target.texture.clone(), render_target.view.clone());
         #[cfg(feature = "bench-support")]
         let recorded_frame = self.gpu_frame_profiler.is_some() && time_on_gpu;
         #[cfg(feature = "bench-support")]
@@ -2669,9 +2731,9 @@ impl WgpuHeadlessRenderer {
             _ = time_on_gpu;
             None
         };
-        let result = self
-            .core
-            .render_frame(scene, &view, size, wgpu::Color::BLACK, queries);
+        let result =
+            self.core
+                .render_frame(scene, &texture, &view, size, wgpu::Color::BLACK, queries);
         #[cfg(feature = "bench-support")]
         if result.is_err() && recorded_frame {
             if let Some(profiler) = &mut self.gpu_frame_profiler {
@@ -2826,7 +2888,7 @@ impl gpui::PlatformHeadlessRenderer for WgpuHeadlessRenderer {
 }
 
 /// GPU queries a benchmark records around each render pass of a frame.
-trait FrameQueries {
+pub(crate) trait FrameQueries {
     /// Called before each render pass begins, for the pass's timestamp writes.
     fn timestamp_writes(&mut self) -> Option<wgpu::RenderPassTimestampWrites<'_>>;
 
@@ -2835,6 +2897,18 @@ trait FrameQueries {
 
     /// Called right before each of the frame's render passes ends.
     fn pass_ending(&mut self, pass: &mut wgpu::RenderPass<'_>);
+}
+
+/// The quads drawn in `segment` of a frame, where backdrop filters separate segments.
+/// Quads are sorted by draw order, and each filter has a draw order of its own.
+fn segment_quads(scene: &Scene, segment: usize) -> Range<usize> {
+    let end = |segment: usize| match scene.backdrop_filters.get(segment) {
+        Some(filter) => scene
+            .quads
+            .partition_point(|quad| quad.order < filter.order),
+        None => scene.quads.len(),
+    };
+    segment.checked_sub(1).map_or(0, end)..end(segment)
 }
 
 fn instance_range(range: Range<usize>) -> Range<u32> {
@@ -3002,6 +3076,31 @@ mod tests {
         }
 
         assert!(renderer.take_gpu_stats()?.frame_times.is_empty());
+
+        // A backdrop filter's blur passes are GPU work of the frame too.
+        let mut backdrop_scene = Scene::default();
+        backdrop_scene.insert_primitive(solid_quad(0.0, 0.0, 32.0, 32.0, gpui::red()));
+        backdrop_scene.insert_primitive(gpui::BackdropFilter {
+            bounds: content_mask
+                .bounds
+                .map(|length| gpui::ScaledPixels(length.into())),
+            content_mask: ContentMask {
+                bounds: content_mask
+                    .bounds
+                    .map(|length| gpui::ScaledPixels(length.into())),
+            },
+            radius: gpui::ScaledPixels(4.),
+            opacity: 1.,
+            ..Default::default()
+        });
+        backdrop_scene.finish();
+        renderer.render_scene(&quad_scene, device_size(32, 32))?;
+        renderer.render_scene(&backdrop_scene, device_size(32, 32))?;
+        let stats = renderer.take_gpu_stats()?;
+        if let [quad_frame, backdrop_frame] = stats.fragment_shader_invocations.as_slice() {
+            // The blur and composite passes shade the filter's area three more times.
+            assert!(*backdrop_frame >= quad_frame + 3 * 32 * 32);
+        }
         Ok(())
     }
 

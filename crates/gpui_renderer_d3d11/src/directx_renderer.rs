@@ -9,9 +9,10 @@ use std::{
 
 use anyhow::{Context, Result};
 use gpui::{
-    AtlasTextureId, DevicePixels, GpuSpecs, MonochromeSprite, PaintSurface, PaintedPath, PathCurve,
-    PathPaint, PathTile, PlatformAtlas, PolychromeSprite, PrimitiveBatch, Quad, Scene, Shadow,
-    Size, SubpixelSprite, Underline, WindowBackgroundAppearance, quad_depth, quad_depth_scale,
+    AtlasTextureId, BackdropFilter, DevicePixels, GpuSpecs, MonochromeSprite, PaintSurface,
+    PaintedPath, PathCurve, PathPaint, PathTile, PlatformAtlas, PolychromeSprite, PrimitiveBatch,
+    Quad, Scene, Shadow, Size, SubpixelSprite, Underline, WindowBackgroundAppearance, quad_depth,
+    quad_depth_scale, size,
 };
 use gpui_util::ResultExt;
 #[cfg(any(test, feature = "headless-renderer"))]
@@ -63,10 +64,13 @@ use windows::{
     core::{HSTRING, Interface},
 };
 
+mod backdrop;
+
 use crate::FontRenderingParams;
 use crate::directx_atlas::DirectXAtlas;
 use crate::directx_devices::{DirectXDevices, try_to_recover_from_device_lost};
 use crate::directx_renderer::shader_resources::{ShaderModule, ShaderStage, shader_bytes};
+use backdrop::BackdropRenderer;
 
 const RENDER_TARGET_FORMAT: DXGI_FORMAT = DXGI_FORMAT_B8G8R8A8_UNORM;
 const MAX_INSTANCE_BUFFER_SIZE: usize = 256 * 1024 * 1024;
@@ -105,6 +109,7 @@ pub struct D3D11Renderer {
     resources: Option<DirectXResources>,
     globals: DirectXGlobalElements,
     pipelines: DirectXRenderPipelines,
+    backdrop: BackdropRenderer,
     direct_composition: Option<DirectComposition>,
     font_rendering_params: FontRenderingParams,
     invalidate_devices: Arc<AtomicBool>,
@@ -268,6 +273,8 @@ impl D3D11Renderer {
             .context("Creating DirectX global elements")?;
         let pipelines = DirectXRenderPipelines::new(&devices.device)
             .context("Creating DirectX render pipelines")?;
+        let backdrop =
+            BackdropRenderer::new(&devices.device).context("Creating DirectX backdrop renderer")?;
         let direct_composition = create_direct_composition(&devices, &resources, target)?;
 
         Ok(Self {
@@ -277,6 +284,7 @@ impl D3D11Renderer {
             resources: Some(resources),
             globals,
             pipelines,
+            backdrop,
             direct_composition,
             font_rendering_params,
             invalidate_devices,
@@ -441,6 +449,8 @@ impl D3D11Renderer {
             .context("Creating DirectXGlobalElements")?;
         let pipelines = DirectXRenderPipelines::new(&devices.device)
             .context("Creating DirectXRenderPipelines")?;
+        let backdrop =
+            BackdropRenderer::new(&devices.device).context("Creating DirectX backdrop renderer")?;
 
         let direct_composition = create_direct_composition(&devices, &resources, target)?;
 
@@ -457,6 +467,7 @@ impl D3D11Renderer {
         self.resources = Some(resources);
         self.globals = globals;
         self.pipelines = pipelines;
+        self.backdrop = backdrop;
         self.direct_composition = direct_composition;
         self.skip_draws = true;
         Ok(())
@@ -486,6 +497,14 @@ impl D3D11Renderer {
         let depth_scale = quad_depth_scale(scene.quads.len());
         self.pre_draw(&clear_color, depth_scale)?;
         self.upload_scene_buffers(scene)?;
+        self.backdrop.prepare(
+            &self.devices.as_ref().context("devices missing")?.device,
+            scene,
+            size(
+                DevicePixels(self.width as i32),
+                DevicePixels(self.height as i32),
+            ),
+        )?;
 
         let annotation = self
             .devices
@@ -493,15 +512,10 @@ impl D3D11Renderer {
             .and_then(|devices| devices.annotation.clone())
             .filter(|annotation| unsafe { annotation.GetStatus().as_bool() });
 
-        if !scene.quads.is_empty() {
-            let _annotation = annotation.as_ref().map(|annotation| {
-                Annotation::new(
-                    annotation,
-                    HSTRING::from(format!("opaque quads ({})", scene.quads.len())),
-                )
-            });
-            self.draw_opaque_quads(scene.quads.len())?;
-        }
+        // Backdrop filters split the frame into segments. Each filter reads what the
+        // segments before it drew, so a segment's opaque quads can only be drawn up front
+        // within its own segment.
+        self.draw_segment_opaque_quads(segment_quads(scene, 0), annotation.as_ref())?;
 
         let mut quad_cursor: u32 = 0;
         let mut path_tile_cursor = 0;
@@ -520,6 +534,14 @@ impl D3D11Renderer {
             }
 
             match batch {
+                PrimitiveBatch::BackdropFilters(range) => self
+                    .draw_backdrop_filters(&scene.backdrop_filters[range.clone()])
+                    .and_then(|()| {
+                        self.draw_segment_opaque_quads(
+                            segment_quads(scene, range.end),
+                            annotation.as_ref(),
+                        )
+                    }),
                 PrimitiveBatch::Shadows(range) => self.draw_shadows(range.start, range.len()),
                 PrimitiveBatch::Quads(range) => {
                     quad_cursor += range.len() as u32;
@@ -666,7 +688,23 @@ impl D3D11Renderer {
         Ok(())
     }
 
-    fn draw_opaque_quads(&self, quad_count: usize) -> Result<()> {
+    fn draw_segment_opaque_quads(
+        &self,
+        quads: Range<usize>,
+        annotation: Option<&ID3DUserDefinedAnnotation>,
+    ) -> Result<()> {
+        if quads.is_empty() {
+            return Ok(());
+        }
+        let _annotation = annotation.map(|annotation| {
+            Annotation::new(
+                annotation,
+                HSTRING::from(format!("opaque quads ({})", quads.len())),
+            )
+        });
+        // Quad shaders assign each quad its own depth. A backdrop filter that drew
+        // nothing leaves the previous batch's fixed depth range in place.
+        self.set_viewport_depth_range(0.0, 1.0)?;
         let devices = self.devices.as_ref().context("devices missing")?;
         self.pipelines.opaque_quad_pipeline.draw(
             &devices.device_context,
@@ -675,8 +713,45 @@ impl D3D11Renderer {
                 .batch_params_buffer
                 .as_ref()
                 .context("batch params buffer missing")?,
-            quad_count as u32,
+            quads.start as u32..quads.end as u32,
         )
+    }
+
+    /// Draws `filters`, then restores the frame's render target and depth buffer with
+    /// the depth cleared, so the next segment's opaque quads draw over the filtered result.
+    fn draw_backdrop_filters(&self, filters: &[BackdropFilter]) -> Result<()> {
+        let devices = self.devices.as_ref().context("devices missing")?;
+        let resources = self.resources.as_ref().context("resources missing")?;
+        let target = resources
+            .render_target
+            .as_ref()
+            .context("render target missing")?;
+        for filter in filters {
+            self.backdrop.draw(
+                &devices.device_context,
+                target,
+                &resources.render_target_view,
+                &resources.viewport,
+                filter,
+            )?;
+        }
+        let depth_stencil_view = resources
+            .depth_stencil_view
+            .as_ref()
+            .context("missing depth stencil view")?;
+        unsafe {
+            devices.device_context.ClearDepthStencilView(
+                depth_stencil_view,
+                D3D11_CLEAR_DEPTH.0,
+                0.0,
+                0,
+            );
+            devices.device_context.OMSetRenderTargets(
+                Some(slice::from_ref(&resources.render_target_view)),
+                Some(depth_stencil_view),
+            );
+        }
+        Ok(())
     }
 
     /// Resizes the render target, requesting device recovery if the resize fails.
@@ -1418,22 +1493,22 @@ impl OpaqueQuadPipeline {
         })
     }
 
-    /// Draws every quad, last first. The vertex shader drops all but opaque
-    /// rectangles.
+    /// Draws the quads in `quads`, last first. The vertex shader drops all but
+    /// opaque rectangles.
     fn draw(
         &self,
         device_context: &ID3D11DeviceContext,
         quad_pipeline: &PipelineState<Quad>,
         batch_params_buffer: &ID3D11Buffer,
-        quad_count: u32,
+        quads: Range<u32>,
     ) -> Result<()> {
-        if quad_count == 0 {
+        if quads.is_empty() {
             return Ok(());
         }
-        quad_pipeline.ensure_range(0, quad_count)?;
+        quad_pipeline.ensure_range(0, quads.end)?;
         // Drawing front to back lets the depth test skip pixels that a later
         // quad already covers.
-        update_batch_start(device_context, batch_params_buffer, quad_count - 1)?;
+        update_batch_start(device_context, batch_params_buffer, quads.end - 1)?;
         set_pipeline_state(
             device_context,
             slice::from_ref(&quad_pipeline.instances.view),
@@ -1443,7 +1518,7 @@ impl OpaqueQuadPipeline {
             &self.blend_state,
             &self.depth_stencil_state,
         );
-        unsafe { device_context.DrawInstanced(4, quad_count, 0, 0) };
+        unsafe { device_context.DrawInstanced(4, quads.len() as u32, 0, 0) };
         Ok(())
     }
 }
@@ -1903,6 +1978,18 @@ fn report_live_objects(device: &ID3D11Device) -> Result<()> {
 
 const BUFFER_COUNT: usize = 3;
 
+/// The quads drawn in `segment` of a frame, where backdrop filters separate segments.
+/// Quads are sorted by draw order, and each filter has a draw order of its own.
+fn segment_quads(scene: &Scene, segment: usize) -> Range<usize> {
+    let end = |segment: usize| match scene.backdrop_filters.get(segment) {
+        Some(filter) => scene
+            .quads
+            .partition_point(|quad| quad.order < filter.order),
+        None => scene.quads.len(),
+    };
+    segment.checked_sub(1).map_or(0, end)..end(segment)
+}
+
 pub(crate) mod shader_resources {
     use anyhow::Result;
 
@@ -1916,6 +2003,7 @@ pub(crate) mod shader_resources {
         MonochromeSprite,
         SubpixelSprite,
         PolychromeSprite,
+        Backdrop,
     }
 
     #[derive(Copy, Clone, Debug, Eq, PartialEq)]
@@ -1960,6 +2048,8 @@ pub(crate) mod shader_resources {
             (ShaderModule::PolychromeSprite, ShaderStage::Fragment) => {
                 compiled_shader!("polychrome_sprite_ps")
             }
+            (ShaderModule::Backdrop, ShaderStage::Vertex) => compiled_shader!("backdrop_vs"),
+            (ShaderModule::Backdrop, ShaderStage::Fragment) => compiled_shader!("backdrop_ps"),
         };
         // The build script emits empty placeholders when it cannot run fxc.exe.
         anyhow::ensure!(

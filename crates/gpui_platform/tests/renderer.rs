@@ -171,6 +171,144 @@ fn outside_only_drop_shadow_clears_the_element_interior() -> Result<()> {
 }
 
 #[test]
+fn backdrop_filter_blurs_earlier_primitives_and_not_later_ones() -> Result<()> {
+    let mut renderer = headless_renderer()?;
+    let rect = |x: f32, y: f32, width: f32, height: f32| Bounds {
+        origin: Point {
+            x: x.into(),
+            y: y.into(),
+        },
+        size: Size {
+            width: width.into(),
+            height: height.into(),
+        },
+    };
+    let mut scene = Scene::default();
+    scene.insert_primitive(solid_quad(0., 0., 32., 64., gpui::red()));
+    scene.insert_primitive(solid_quad(32., 0., 32., 64., gpui::blue()));
+    scene.insert_primitive(gpui::BackdropFilter {
+        bounds: rect(16., 16., 32., 32.),
+        content_mask: ContentMask {
+            bounds: rect(0., 0., 64., 64.),
+        },
+        radius: ScaledPixels(4.),
+        opacity: 1.,
+        ..Default::default()
+    });
+    // Opaque, so a renderer that draws opaque quads up front must not draw it before
+    // the filter reads its backdrop.
+    scene.insert_primitive(solid_quad(40., 40., 4., 4., gpui::green()));
+    scene.finish();
+
+    let image = renderer.render_scene_to_image(&scene, device_size(64, 64))?;
+
+    let blurred = image.get_pixel(31, 32).0;
+    assert!(
+        blurred[0] > 32 && blurred[2] > 32,
+        "the filter mixes red and blue across the edge, got {blurred:?}"
+    );
+    assert_pixel(&image, 31, 8, RED);
+    assert_pixel(&image, 32, 8, BLUE);
+    let later = image.get_pixel(42, 42).0;
+    assert!(
+        colors_match(later, [0, 128, 0, 255]),
+        "a primitive painted after the filter is not blurred, got {later:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn backdrop_filter_clips_to_its_content_mask_and_reuses_scratch_across_sizes() -> Result<()> {
+    let mut renderer = headless_renderer()?;
+    let rect = |x: f32, y: f32, width: f32, height: f32| Bounds {
+        origin: Point {
+            x: x.into(),
+            y: y.into(),
+        },
+        size: Size {
+            width: width.into(),
+            height: height.into(),
+        },
+    };
+    let mut scene = Scene::default();
+    scene.insert_primitive(solid_quad(0., 0., 32., 64., gpui::red()));
+    scene.insert_primitive(solid_quad(32., 0., 32., 64., gpui::blue()));
+    scene.insert_primitive(gpui::BackdropFilter {
+        bounds: rect(16., 16., 32., 32.),
+        content_mask: ContentMask {
+            bounds: rect(0., 0., 40., 64.),
+        },
+        radius: ScaledPixels(4.),
+        opacity: 1.,
+        ..Default::default()
+    });
+    scene.insert_primitive(solid_quad(34., 34., 4., 4., gpui::green()));
+    scene.finish();
+
+    // A second size reuses the grown scratch textures at a different viewport.
+    for size in [device_size(64, 64), device_size(80, 72)] {
+        let image = renderer.render_scene_to_image(&scene, size)?;
+        let blurred = image.get_pixel(31, 24).0;
+        assert!(
+            blurred[0] > 32 && blurred[2] > 32 && blurred[3] == 255,
+            "the filter mixes red and blue across the edge, got {blurred:?}"
+        );
+        assert_pixel(&image, 31, 8, RED);
+        assert_pixel(&image, 32, 8, BLUE);
+        assert_pixel(&image, 44, 24, BLUE);
+        assert_pixel(&image, 36, 36, [0, 128, 0, 255]);
+    }
+    Ok(())
+}
+
+#[test]
+fn opaque_quads_after_an_offscreen_backdrop_filter_keep_their_order() -> Result<()> {
+    let mut renderer = headless_renderer()?;
+    let offscreen = Bounds {
+        origin: Point {
+            x: 200.0.into(),
+            y: 200.0.into(),
+        },
+        size: Size {
+            width: 16.0.into(),
+            height: 16.0.into(),
+        },
+    };
+    let mut scene = Scene::default();
+    scene.insert_primitive(solid_quad(0., 0., 8., 8., gpui::green()));
+    // The filter lies outside the viewport, so it draws nothing.
+    scene.insert_primitive(gpui::BackdropFilter {
+        bounds: offscreen,
+        content_mask: ContentMask { bounds: offscreen },
+        radius: ScaledPixels(4.),
+        opacity: 1.,
+        ..Default::default()
+    });
+    scene.insert_primitive(solid_quad(
+        16.,
+        16.,
+        32.,
+        32.,
+        Hsla {
+            a: 0.5,
+            ..gpui::red()
+        },
+    ));
+    scene.insert_primitive(solid_quad(24., 24., 16., 16., gpui::blue()));
+    scene.finish();
+
+    let image = renderer.render_scene_to_image(&scene, device_size(64, 64))?;
+
+    assert_pixel(&image, 32, 32, BLUE);
+    let translucent = image.get_pixel(18, 18).0;
+    assert!(
+        translucent[0] > 64 && translucent[2] < 32,
+        "the translucent quad draws outside the opaque one, got {translucent:?}"
+    );
+    Ok(())
+}
+
+#[test]
 fn images_have_each_requested_size() -> Result<()> {
     let mut renderer = headless_renderer()?;
     let mut scene = Scene::default();
