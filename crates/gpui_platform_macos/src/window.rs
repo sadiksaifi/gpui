@@ -728,6 +728,10 @@ struct MacWindowState {
     toggle_tab_bar_callback: Option<Box<dyn FnMut()>>,
     activated_least_once: bool,
     closed: Arc<AtomicBool>,
+    /// Set when GPUI drops the window. A frame callback can close its own
+    /// window, and the frame driver must then neither restore the callback
+    /// nor restart the display link.
+    released: bool,
     accesskit: Option<AccessKitHost>,
     // The parent window if this window is a sheet (Dialog kind)
     sheet_parent: Option<*mut AnyObject>,
@@ -918,7 +922,10 @@ impl MacWindowState {
                 };
                 let data = self.native_view.as_ptr() as *mut c_void;
                 frame_source
-                    .get_or_insert_with(|| WindowFrameSource::new(data, step))
+                    .get_or_insert_with(|| {
+                        record_frame_activity(FrameActivity::WindowSourceCreated);
+                        WindowFrameSource::new(data, step)
+                    })
                     .start(display_id)
                     .log_err();
             }
@@ -1174,6 +1181,7 @@ impl MacWindow {
                 .then(|| {
                     let weak_state = weak_state.clone();
                     let native_view = native_view_ptr.cast::<NSView>();
+                    record_frame_activity(FrameActivity::WindowSourceCreated);
                     Rc::new(DisplayLinkFrames::new(
                         marker,
                         |target, selector| {
@@ -1246,6 +1254,7 @@ impl MacWindow {
                     toggle_tab_bar_callback: None,
                     activated_least_once: false,
                     closed: Arc::new(AtomicBool::new(false)),
+                    released: false,
                     accesskit: None,
                     sheet_parent: None,
                     native_views: native_views::NativeViews::default(),
@@ -1501,12 +1510,21 @@ impl Drop for MacWindow {
     fn drop(&mut self) {
         let mut this = self.0.lock();
         this.accesskit.take();
+        this.released = true;
+        this.request_frame_callback.take();
         this.renderer.destroy();
         let window = this.native_window;
         let sheet_parent = this.sheet_parent.take();
         match &mut this.frame_source {
-            FrameSource::View(link) => link.invalidate(),
-            FrameSource::DisplayLink(frame_source) => drop(frame_source.take()),
+            FrameSource::View(link) => {
+                link.invalidate();
+                record_frame_activity(FrameActivity::WindowSourceReleased);
+            }
+            FrameSource::DisplayLink(frame_source) => {
+                if frame_source.take().is_some() {
+                    record_frame_activity(FrameActivity::WindowSourceReleased);
+                }
+            }
         }
         unsafe {
             let _: () = msg_send![this.native_window, setDelegate: ptr::null_mut::<AnyObject>()];
@@ -2280,6 +2298,7 @@ impl PlatformWindow for MacWindow {
     }
 
     fn draw(&self, scene: &gpui::Scene) {
+        record_frame_activity(FrameActivity::ScenePresent);
         if let Some(view_link) = &self.2 {
             view_link.did_present();
         }
@@ -2885,7 +2904,7 @@ fn with_accesskit_host<R>(this: &AnyObject, f: impl FnOnce(&mut AccessKitHost) -
     let mut host = window_state.lock().accesskit.take()?;
     let result = f(&mut host);
     let mut lock = window_state.lock();
-    if !lock.closed.load(Ordering::Acquire) {
+    if !lock.released && !lock.closed.load(Ordering::Acquire) {
         lock.accesskit.get_or_insert(host);
     }
     Some(result)
@@ -3683,16 +3702,17 @@ extern "C" fn window_did_change_key_status(this: &AnyObject, selector: Sel, _: *
                 lock.renderer.set_presents_with_transaction(true);
                 lock.stop_display_link();
                 drop(lock);
+                record_frame_activity(FrameActivity::LogicalFrame);
                 callback(RequestFrameOptions {
                     signal_at,
                     signal_source: FrameRequestSource::NativeCallback,
                     ..Default::default()
                 });
 
-                let mut lock = window_state.lock();
-                lock.request_frame_callback = Some(callback);
-                lock.renderer.set_presents_with_transaction(false);
-                lock.start_display_link();
+                if let Some(mut lock) = restore_frame_callback(&window_state, callback) {
+                    lock.renderer.set_presents_with_transaction(false);
+                    lock.start_display_link();
+                }
             }
         } else {
             lock.activated_least_once = true;
@@ -3807,6 +3827,48 @@ extern "C" fn set_frame_size(this: &AnyObject, _: Sel, size: NSSize) {
     };
 }
 
+/// Puts the frame callback back after it ran, unless it closed its own
+/// window. The renderer of a closed window is destroyed, so its frame driver
+/// must not restore the callback or restart the display link.
+fn restore_frame_callback(
+    window_state: &Rc<Mutex<MacWindowState>>,
+    callback: Box<dyn FnMut(RequestFrameOptions)>,
+) -> Option<parking_lot::MutexGuard<'_, MacWindowState>> {
+    let mut lock = window_state.lock();
+    if lock.released {
+        return None;
+    }
+    lock.request_frame_callback = Some(callback);
+    Some(lock)
+}
+
+#[derive(Clone, Copy)]
+enum FrameActivity {
+    NativeVsync,
+    LogicalFrame,
+    ScenePresent,
+    WindowSourceCreated,
+    WindowSourceReleased,
+}
+
+/// Counts frame activity for the `native-test-support` fixtures.
+#[cfg_attr(not(feature = "native-test-support"), inline(always))]
+fn record_frame_activity(activity: FrameActivity) {
+    #[cfg(feature = "native-test-support")]
+    {
+        use crate::frame_test_support::{Counter, record};
+        record(match activity {
+            FrameActivity::NativeVsync => Counter::NativeVsync,
+            FrameActivity::LogicalFrame => Counter::LogicalFrame,
+            FrameActivity::ScenePresent => Counter::ScenePresent,
+            FrameActivity::WindowSourceCreated => Counter::WindowSourceCreated,
+            FrameActivity::WindowSourceReleased => Counter::WindowSourceReleased,
+        });
+    }
+    #[cfg(not(feature = "native-test-support"))]
+    let _ = activity;
+}
+
 extern "C" fn display_layer(this: &AnyObject, _: Sel, _: *mut AnyObject) {
     let signal_at = PlatformFrameSignal::capture(gpui_scheduler::Instant::now);
     let window_state = unsafe { get_window_state(this) };
@@ -3815,14 +3877,16 @@ extern "C" fn display_layer(this: &AnyObject, _: Sel, _: *mut AnyObject) {
         lock.renderer.set_presents_with_transaction(true);
         lock.stop_display_link();
         drop(lock);
+        record_frame_activity(FrameActivity::LogicalFrame);
         callback(RequestFrameOptions {
             signal_at,
             signal_source: FrameRequestSource::NativeCallback,
             ..Default::default()
         });
 
-        let mut lock = window_state.lock();
-        lock.request_frame_callback = Some(callback);
+        let Some(mut lock) = restore_frame_callback(&window_state, callback) else {
+            return;
+        };
         lock.renderer.set_presents_with_transaction(false);
         lock.start_display_link();
         drop(lock);
@@ -3845,18 +3909,22 @@ extern "C" fn step(view: *mut c_void) {
             |(at, source)| (Some(at), source),
         );
         drop(lock);
+        record_frame_activity(FrameActivity::NativeVsync);
+        record_frame_activity(FrameActivity::LogicalFrame);
         callback(RequestFrameOptions {
             signal_at,
             signal_source,
             ..Default::default()
         });
-        window_state.lock().request_frame_callback = Some(callback);
-        native_views::check_pointer_after_frame(&window_state);
+        if restore_frame_callback(&window_state, callback).is_some() {
+            native_views::check_pointer_after_frame(&window_state);
+        }
     }
 }
 
 fn display_link_frame(window_state: &Rc<Mutex<MacWindowState>>) {
     let signal_at = PlatformFrameSignal::capture(gpui_scheduler::Instant::now);
+    record_frame_activity(FrameActivity::NativeVsync);
     let mut lock = window_state.lock();
     let FrameSource::View(frames) = &lock.frame_source else {
         return;
@@ -3867,12 +3935,15 @@ fn display_link_frame(window_state: &Rc<Mutex<MacWindowState>>) {
     };
     drop(lock);
     frames.begin_frame();
+    record_frame_activity(FrameActivity::LogicalFrame);
     callback(RequestFrameOptions {
         signal_at,
         signal_source: FrameRequestSource::NativeCallback,
         ..Default::default()
     });
-    window_state.lock().request_frame_callback = Some(callback);
+    if restore_frame_callback(window_state, callback).is_none() {
+        return;
+    }
     frames.end_frame();
     native_views::check_pointer_after_frame(window_state);
 }
@@ -3896,13 +3967,15 @@ fn draw_after_input(this: &AnyObject) {
     };
     drop(lock);
     view_link.clear_pending_wake();
+    record_frame_activity(FrameActivity::LogicalFrame);
     callback(RequestFrameOptions {
         signal_at,
         signal_source: FrameRequestSource::LocalSchedule,
         ..Default::default()
     });
-    window_state.lock().request_frame_callback = Some(callback);
-    native_views::check_pointer_after_frame(&window_state);
+    if restore_frame_callback(&window_state, callback).is_some() {
+        native_views::check_pointer_after_frame(&window_state);
+    }
 }
 
 extern "C" fn valid_attributes_for_marked_text(_: &AnyObject, _: Sel) -> *mut AnyObject {

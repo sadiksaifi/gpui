@@ -7,6 +7,8 @@
 mod display;
 mod display_link;
 mod events;
+#[cfg(feature = "native-test-support")]
+mod frame_test_support;
 mod keyboard;
 mod pasteboard;
 mod quick_look;
@@ -46,6 +48,9 @@ pub(crate) use platform::*;
 pub(crate) use window::*;
 
 pub use platform::MacPlatform;
+
+#[cfg(feature = "native-test-support")]
+pub use frame_test_support::FrameTestSnapshot;
 
 trait BoolExt {
     fn to_objc(self) -> Bool;

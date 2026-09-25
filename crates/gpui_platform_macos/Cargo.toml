@@ -22,6 +22,9 @@ test-support = ["gpui/test-support", "headless-renderer", "gpui_platform_apple/t
 headless-renderer = ["gpui/headless-renderer", "gpui_platform_apple/headless-renderer"]
 runtime_shaders = ["gpui_platform_apple/runtime_shaders"]
 font-kit = ["gpui_platform_apple/font-kit"]
+# Counters for native frame-scheduling fixtures. Does not enable
+# `test-support`, so fixtures exercise real AppKit frame scheduling.
+native-test-support = []
 
 [dependencies]
 gpui.workspace = true
