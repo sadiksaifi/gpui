@@ -2975,10 +2975,10 @@ mod tests {
         PathPaint, PathTile, Point, PolychromeSprite, Quad, Shadow, Size, SubpixelSprite,
         Underline, linear_color_stop, linear_gradient,
     };
-    #[cfg(target_os = "linux")]
+    #[cfg(not(target_family = "wasm"))]
     use gpui::{DevicePixels, PlatformHeadlessRenderer, Scene};
 
-    #[cfg(target_os = "linux")]
+    #[cfg(not(target_family = "wasm"))]
     fn device_size(width: i32, height: i32) -> Size<DevicePixels> {
         Size {
             width: DevicePixels(width),
@@ -2986,7 +2986,7 @@ mod tests {
         }
     }
 
-    #[cfg(all(target_os = "linux", feature = "bench-support"))]
+    #[cfg(not(target_family = "wasm"))]
     fn solid_quad(x: f32, y: f32, width: f32, height: f32, color: Hsla) -> Quad {
         let bounds = Bounds {
             origin: Point {
@@ -3010,7 +3010,7 @@ mod tests {
         }
     }
 
-    #[cfg(all(target_os = "linux", feature = "bench-support"))]
+    #[cfg(all(not(target_family = "wasm"), feature = "bench-support"))]
     #[test]
     fn headless_renderer_measures_each_rendered_frame_on_the_gpu() -> anyhow::Result<()> {
         let mut renderer = WgpuHeadlessRenderer::new()?;
@@ -3078,7 +3078,7 @@ mod tests {
         Ok(())
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(not(target_family = "wasm"))]
     #[test]
     fn headless_renderer_reuses_target_for_same_size() -> anyhow::Result<()> {
         let mut renderer = WgpuHeadlessRenderer::new()?;
@@ -3098,6 +3098,67 @@ mod tests {
 
         renderer.render_scene(&Scene::default(), device_size(16, 17))?;
         assert_ne!(target_texture(&renderer), first);
+        Ok(())
+    }
+
+    /// Channels are compared with a small tolerance so the assertions hold across
+    /// drivers without pinning exact rasterizer output.
+    #[cfg(not(target_family = "wasm"))]
+    fn assert_pixel(image: &image::RgbaImage, x: u32, y: u32, expected: [u8; 4]) {
+        let actual = image.get_pixel(x, y).0;
+        assert!(
+            actual
+                .iter()
+                .zip(expected)
+                .all(|(actual, expected)| actual.abs_diff(expected) <= 3),
+            "pixel ({x}, {y}) was {actual:?}, expected {expected:?}"
+        );
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn headless_renderer_backdrop_filter_blurs_earlier_primitives_only() -> anyhow::Result<()> {
+        const RED: [u8; 4] = [255, 0, 0, 255];
+        const BLUE: [u8; 4] = [0, 0, 255, 255];
+        let mut renderer = WgpuHeadlessRenderer::new()?;
+        let bounds = |x: f32, y: f32, width: f32, height: f32| Bounds {
+            origin: Point {
+                x: x.into(),
+                y: y.into(),
+            },
+            size: Size {
+                width: width.into(),
+                height: height.into(),
+            },
+        };
+        let mut scene = Scene::default();
+        scene.insert_primitive(solid_quad(0.0, 0.0, 32.0, 64.0, gpui::red()));
+        scene.insert_primitive(solid_quad(32.0, 0.0, 32.0, 64.0, gpui::blue()));
+        scene.insert_primitive(gpui::BackdropFilter {
+            bounds: bounds(16.0, 16.0, 32.0, 32.0),
+            content_mask: ContentMask {
+                bounds: bounds(0.0, 0.0, 40.0, 64.0),
+            },
+            radius: gpui::ScaledPixels(4.0),
+            opacity: 1.0,
+            ..Default::default()
+        });
+        scene.insert_primitive(solid_quad(34.0, 34.0, 4.0, 4.0, gpui::green()));
+        scene.finish();
+
+        // A second size reuses the grown scratch textures at a different viewport.
+        for size in [device_size(64, 64), device_size(80, 72)] {
+            let image = renderer.render_scene_to_image(&scene, size)?;
+            let blurred = image.get_pixel(31, 24).0;
+            assert!(
+                blurred[0] > 32 && blurred[2] > 32 && blurred[3] == 255,
+                "the filter mixes red and blue across the edge, got {blurred:?}"
+            );
+            assert_pixel(&image, 31, 8, RED);
+            assert_pixel(&image, 32, 8, BLUE);
+            assert_pixel(&image, 44, 24, BLUE);
+            assert_pixel(&image, 36, 36, [0, 128, 0, 255]);
+        }
         Ok(())
     }
 
