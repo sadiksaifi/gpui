@@ -993,6 +993,17 @@ mod tests {
     use gpui::{FontRun, PlatformTextSystem, font, px};
 
     #[test]
+    fn window_text_system_can_be_created_off_main_thread() {
+        std::thread::spawn(|| {
+            let _: gpui::WindowTextSystem = gpui::WindowTextSystem::new(std::sync::Arc::new(
+                gpui::TextSystem::new(std::sync::Arc::new(AppleTextSystem::new())),
+            ));
+        })
+        .join()
+        .unwrap();
+    }
+
+    #[test]
     fn test_layout_line_sets_a_lone_run_at_its_exact_size() {
         use core_foundation::attributed_string::CFMutableAttributedString;
         use core_foundation::base::{CFRange, TCFType};
