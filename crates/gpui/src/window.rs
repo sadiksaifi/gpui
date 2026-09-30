@@ -15,17 +15,17 @@ use crate::{
     GlyphId, GpuSpecs, Hsla, ImageId, InputHandler, InputPreference, IsZero, KeyBinding,
     KeyContext, KeyDownEvent, KeyEvent, Keystroke, KeystrokeEvent, LayoutId, LineLayoutIndex,
     Modifiers, ModifiersChangedEvent, MonochromeSprite, MouseButton, MouseEvent, MouseMoveEvent,
-    MouseUpEvent, PaintedPath, Path, PathHash, Pixels, PlatformAtlas, PlatformDisplay,
-    PlatformInput, PlatformInputHandler, PlatformWindow, Point, PolychromeSprite, Priority,
-    PromptButton, PromptLevel, Quad, Render, RenderGlyphParams, RenderImage, RenderImageParams,
-    RenderSvgParams, Replay, ResizeEdge, SMOOTH_SVG_SCALE_FACTOR, SUBPIXEL_VARIANTS_X,
-    SUBPIXEL_VARIANTS_Y, ScaledPixels, Scene, Shadow, SharedString, Size, SpriteAnimation,
-    SpriteAnimationId, StrikethroughStyle, Style, SubpixelSprite, Subscription, SystemWindowTab,
-    SystemWindowTabController, TabStopMap, Task, TextInputConfiguration, TextInputStateChange,
-    TextRenderingMode, TextStyle, TextStyleRefinement, ThermalState, TransformationMatrix,
-    Underline, UnderlineStyle, WindowAppearance, WindowBackgroundAppearance, WindowBounds,
-    WindowControls, WindowDecorations, WindowInsets, WindowOptions, WindowParams, WindowTextSystem,
-    WindowVisibility, point, prelude::*, px, rems, size, transparent_black,
+    MouseUpEvent, NativeKeyEvent, PaintedPath, Path, PathHash, Pixels, PlatformAtlas,
+    PlatformDisplay, PlatformInput, PlatformInputHandler, PlatformWindow, Point, PolychromeSprite,
+    Priority, PromptButton, PromptLevel, Quad, Render, RenderGlyphParams, RenderImage,
+    RenderImageParams, RenderSvgParams, Replay, ResizeEdge, SMOOTH_SVG_SCALE_FACTOR,
+    SUBPIXEL_VARIANTS_X, SUBPIXEL_VARIANTS_Y, ScaledPixels, Scene, Shadow, SharedString, Size,
+    SpriteAnimation, SpriteAnimationId, StrikethroughStyle, Style, SubpixelSprite, Subscription,
+    SystemWindowTab, SystemWindowTabController, TabStopMap, Task, TextInputConfiguration,
+    TextInputStateChange, TextRenderingMode, TextStyle, TextStyleRefinement, ThermalState,
+    TransformationMatrix, Underline, UnderlineStyle, WindowAppearance, WindowBackgroundAppearance,
+    WindowBounds, WindowControls, WindowDecorations, WindowInsets, WindowOptions, WindowParams,
+    WindowTextSystem, WindowVisibility, point, prelude::*, px, rems, size, transparent_black,
 };
 
 use crate::gestures::{GestureTuning, RecognizedTouchGesture, TouchGestureRecognizer};
@@ -1594,6 +1594,7 @@ pub struct Window {
     modifiers: Modifiers,
     capslock: Capslock,
     offering_key_equivalent: bool,
+    native_key_event: Option<NativeKeyEvent>,
     scale_factor: f32,
     pub(crate) bounds_observers: SingleSubscriberSet<AnyObserver>,
     appearance: WindowAppearance,
@@ -2621,12 +2622,11 @@ impl Window {
             Box::new(move |event| {
                 handle
                     .update(&mut cx, |_, window, cx| {
+                        let native_key_event = window.platform_window.native_key_event();
                         let offering = window.platform_window.is_offering_key_equivalent();
-                        let outer_offering =
-                            mem::replace(&mut window.offering_key_equivalent, offering);
-                        let result = window.dispatch_event(event, cx);
-                        window.offering_key_equivalent = outer_offering;
-                        result
+                        window.with_key_dispatch_context(native_key_event, offering, |window| {
+                            window.dispatch_input(event, cx)
+                        })
                     })
                     .with_context(|| {
                         format!("dispatching input for window {:?}", handle.window_id())
@@ -2815,6 +2815,7 @@ impl Window {
             modifiers,
             capslock,
             offering_key_equivalent: false,
+            native_key_event: None,
             scale_factor,
             bounds_observers: SingleSubscriberSet::new(),
             appearance,
@@ -4308,6 +4309,32 @@ impl Window {
     /// Raw terminal input must propagate here so native shortcuts can claim the event.
     pub fn is_offering_key_equivalent(&self) -> bool {
         self.offering_key_equivalent
+    }
+
+    /// The platform facts for the key-down, key-up or modifiers-changed event being dispatched
+    /// right now, for listeners and actions that need more than the portable [`Keystroke`].
+    ///
+    /// Returns `None` outside the dispatch of a platform key event, for synthetic, simulated and
+    /// replayed keystrokes, and on platforms that do not report these facts.
+    pub fn native_key_event(&self) -> Option<NativeKeyEvent> {
+        self.native_key_event
+    }
+
+    /// Runs `f` with the platform facts and the key-equivalent offer phase of the input event
+    /// being dispatched. Synthetic, simulated and replayed keystrokes pass `None` and `false`.
+    fn with_key_dispatch_context<R>(
+        &mut self,
+        native_key_event: Option<NativeKeyEvent>,
+        offering_key_equivalent: bool,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        let outer_native_key_event = mem::replace(&mut self.native_key_event, native_key_event);
+        let outer_offering =
+            mem::replace(&mut self.offering_key_equivalent, offering_key_equivalent);
+        let result = f(self);
+        self.offering_key_equivalent = outer_offering;
+        self.native_key_event = outer_native_key_event;
+        result
     }
 
     /// Produces a new frame and assigns it to `rendered_frame`. To actually show
@@ -7032,6 +7059,12 @@ impl Window {
     /// Dispatch a given keystroke as though the user had typed it.
     /// You can create a keystroke with Keystroke::parse("").
     pub fn dispatch_keystroke(&mut self, keystroke: Keystroke, cx: &mut App) -> bool {
+        self.with_key_dispatch_context(None, false, |window| {
+            window.dispatch_simulated_keystroke(keystroke, cx)
+        })
+    }
+
+    fn dispatch_simulated_keystroke(&mut self, keystroke: Keystroke, cx: &mut App) -> bool {
         let keystroke = keystroke.with_simulated_ime();
         let result = self.dispatch_event(
             PlatformInput::KeyDown(KeyDownEvent {
@@ -7072,8 +7105,16 @@ impl Window {
     }
 
     /// Dispatch a mouse, keyboard, or touch event on the window.
-    #[profiling::function]
+    ///
+    /// The event is synthetic, so [`Self::native_key_event`] reports nothing while it
+    /// dispatches, even when a listener for a platform key event dispatches it.
     pub fn dispatch_event(&mut self, event: PlatformInput, cx: &mut App) -> DispatchEventResult {
+        self.with_key_dispatch_context(None, false, |window| window.dispatch_input(event, cx))
+    }
+
+    /// Dispatches an event in the key dispatch context its caller has set up.
+    #[profiling::function]
+    fn dispatch_input(&mut self, event: PlatformInput, cx: &mut App) -> DispatchEventResult {
         #[cfg(feature = "profiler")]
         self.window_profiler.begin_input(event.kind_name());
         let update_count_before = self.invalidator.update_count();
@@ -7964,6 +8005,14 @@ impl Window {
     }
 
     fn replay_pending_input(&mut self, replays: SmallVec<[Replay; 1]>, cx: &mut App) {
+        // Replayed keystrokes were typed before the event being dispatched now, so that event's
+        // platform facts do not describe them.
+        self.with_key_dispatch_context(None, false, |window| {
+            window.dispatch_replayed_input(replays, cx)
+        })
+    }
+
+    fn dispatch_replayed_input(&mut self, replays: SmallVec<[Replay; 1]>, cx: &mut App) {
         let node_id = self.focus_node_id_in_rendered_frame(self.focus);
         let dispatch_path = self.rendered_frame.dispatch_tree.dispatch_path(node_id);
 

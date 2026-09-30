@@ -1,11 +1,11 @@
 use crate::{
     AnyWindowHandle, Bounds, Decorations, DevicePixels, DispatchEventResult, DisplayId,
-    ExternalDragPayload, GpuSpecs, HeadlessAtlas, KeyDownEvent, NativeViewId, Pixels, Platform,
-    PlatformAtlas, PlatformDisplay, PlatformHeadlessRenderer, PlatformInput, PlatformInputHandler,
-    PlatformWindow, Point, PromptButton, RequestFrameOptions, ResizeEdge, Scene, Size, TestDisplay,
-    TestPlatform, TextInputConfiguration, TextInputStateChange, WindowAppearance,
-    WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowControls, WindowInsets,
-    WindowParams, WindowVisibility,
+    ExternalDragPayload, GpuSpecs, HeadlessAtlas, KeyDownEvent, NativeKeyEvent, NativeViewId,
+    Pixels, Platform, PlatformAtlas, PlatformDisplay, PlatformHeadlessRenderer, PlatformInput,
+    PlatformInputHandler, PlatformWindow, Point, PromptButton, RequestFrameOptions, ResizeEdge,
+    Scene, Size, TestDisplay, TestPlatform, TextInputConfiguration, TextInputStateChange,
+    WindowAppearance, WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowControls,
+    WindowInsets, WindowParams, WindowVisibility,
 };
 use gpui_util::ResultExt as _;
 #[cfg(any(test, feature = "test-support"))]
@@ -69,6 +69,7 @@ pub(crate) struct TestWindowState {
     native_view_focused_callback: Option<Box<dyn FnMut(NativeViewId)>>,
     key_down_before_native_view_callback: Option<Box<dyn FnMut(KeyDownEvent) -> bool>>,
     input_callback: Option<Box<dyn FnMut(PlatformInput) -> DispatchEventResult>>,
+    native_key_event: Option<NativeKeyEvent>,
     active_status_change_callback: Option<Box<dyn FnMut(bool)>>,
     visibility: WindowVisibility,
     visibility_callback: Option<Box<dyn FnMut(WindowVisibility)>>,
@@ -237,6 +238,7 @@ impl TestWindow {
             decorations: Decorations::default(),
             external_drag_payloads: Vec::new(),
             start_external_drag_result: false,
+            native_key_event: None,
         })))
     }
     pub fn simulate_close(&self) {
@@ -500,6 +502,18 @@ impl TestWindow {
         let previous = std::mem::replace(&mut self.0.lock().offering_key_equivalent, true);
         let handled = self.simulate_input(event);
         self.0.lock().offering_key_equivalent = previous;
+        handled
+    }
+
+    /// Delivers a key event with the platform facts a native platform would report for it.
+    pub fn simulate_native_key_input(
+        &mut self,
+        event: PlatformInput,
+        native_key_event: NativeKeyEvent,
+    ) -> bool {
+        let outer_native_key_event = self.0.lock().native_key_event.replace(native_key_event);
+        let handled = self.simulate_input(event);
+        self.0.lock().native_key_event = outer_native_key_event;
         handled
     }
 
@@ -783,6 +797,10 @@ impl PlatformWindow for TestWindow {
 
     fn on_input(&self, callback: Box<dyn FnMut(crate::PlatformInput) -> DispatchEventResult>) {
         self.0.lock().input_callback = Some(callback)
+    }
+
+    fn native_key_event(&self) -> Option<NativeKeyEvent> {
+        self.0.lock().native_key_event
     }
 
     fn on_active_status_change(&self, callback: Box<dyn FnMut(bool)>) {
