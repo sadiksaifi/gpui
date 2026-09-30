@@ -2335,6 +2335,7 @@ dependencies = [
  "wayland-protocols-wlr",
  "x11rb",
  "xkbcommon",
+ "yeslogic-fontconfig-sys",
  "zed-xim",
 ]
 
