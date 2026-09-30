@@ -60,8 +60,8 @@ use crate::{
     PromptButton, PromptHandle, PromptLevel, Render, RenderImage, RenderablePromptHandle,
     Reservation, SharedString, SubscriberSet, Subscription, SvgRenderer, SystemNotification,
     SystemNotificationResponse, Task, TextRenderingMode, TextSystem, ThermalState, Window,
-    WindowAppearance, WindowButtonLayout, WindowHandle, WindowId, WindowInvalidator,
-    WindowingRequest,
+    WindowAppearance, WindowBackgroundSupport, WindowButtonLayout, WindowHandle, WindowId,
+    WindowInvalidator, WindowingRequest,
     colors::{Colors, GlobalColors},
     hash, init_app_menus,
 };
@@ -2077,6 +2077,18 @@ impl App {
     /// Returns the factor by which text should be scaled, on top of the window's scale factor.
     pub fn text_scale_factor(&self) -> f32 {
         self.platform.text_scale_factor()
+    }
+
+    /// Returns which see-through window backgrounds the platform can show in this session, such
+    /// as whether a compositor is running to make
+    /// [`WindowBackgroundAppearance::Transparent`](crate::WindowBackgroundAppearance::Transparent)
+    /// show the content behind a window.
+    ///
+    /// macOS supports both. On Wayland, transparency is always supported and blur needs the
+    /// compositor's background effect or KDE blur protocol. On X11, transparency needs a
+    /// compositing manager at startup and blur is unsupported. Headless Linux supports neither.
+    pub fn window_background_support(&self) -> WindowBackgroundSupport {
+        self.platform.window_background_support()
     }
 
     /// Reads data from the platform clipboard.

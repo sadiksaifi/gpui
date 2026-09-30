@@ -1151,6 +1151,10 @@ impl Platform for LinuxPlatform {
         Some(self.with_common(|common| common.button_layout))
     }
 
+    fn window_background_support(&self) -> gpui::WindowBackgroundSupport {
+        self.connection.borrow().window_background_support()
+    }
+
     fn text_scale_factor(&self) -> f32 {
         self.with_common(|common| common.text_scale_factor)
     }

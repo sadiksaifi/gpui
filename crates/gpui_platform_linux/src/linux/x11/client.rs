@@ -205,6 +205,7 @@ pub(crate) struct X11ClientState {
     xkb_context: xkbc::Context,
     pub(crate) xcb_connection: Rc<XCBConnection>,
     xkb_device_id: i32,
+    compositor_present: bool,
     client_side_decorations_supported: bool,
     pub(crate) x_root_index: usize,
     pub(crate) resource_database: Database,
@@ -526,6 +527,7 @@ impl X11Connection {
                 xkb_context,
                 xcb_connection,
                 xkb_device_id,
+                compositor_present,
                 client_side_decorations_supported,
                 x_root_index,
                 resource_database,
@@ -1641,6 +1643,15 @@ impl X11Client {
 impl X11Client {
     pub(crate) fn compositor_name(&self) -> &'static str {
         "X11"
+    }
+
+    pub(crate) fn window_background_support(&self) -> gpui::WindowBackgroundSupport {
+        // Without a compositing manager, the X server draws transparent pixels as black.
+        // No X11 compositor offers a standard blur request.
+        gpui::WindowBackgroundSupport {
+            transparent: self.0.borrow().compositor_present,
+            blurred: false,
+        }
     }
 
     pub(crate) fn with_common<R>(&self, f: impl FnOnce(&mut LinuxCommon) -> R) -> R {
