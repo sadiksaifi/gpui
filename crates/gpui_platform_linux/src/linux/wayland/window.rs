@@ -1998,16 +1998,19 @@ impl PlatformWindow for WaylandWindow {
         // none: KWin and Mutter then mark the window as demanding attention instead of
         // giving it focus. A serial from a recent press could let it take focus away from
         // where the user is typing.
-        if let (Some(activation), Some(app_id)) = (&state.globals.activation, state.app_id.clone())
-        {
-            let token = activation.get_activation_token(
-                &state.globals.qh,
-                PendingActivation::Window(state.surface.id()),
-            );
+        // The app ID is optional: compositors also accept a token for a window without one.
+        let Some(activation) = &state.globals.activation else {
+            return;
+        };
+        let token = activation.get_activation_token(
+            &state.globals.qh,
+            PendingActivation::Window(state.surface.id()),
+        );
+        if let Some(app_id) = state.app_id.clone() {
             token.set_app_id(app_id);
-            token.set_surface(&state.surface);
-            token.commit();
         }
+        token.set_surface(&state.surface);
+        token.commit();
     }
 
     fn is_active(&self) -> bool {
