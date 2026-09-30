@@ -3,7 +3,7 @@ use crate::{
     DummyKeyboardMapper, ForegroundExecutor, Keymap, OwnedMenu, Platform, PlatformDisplay,
     PlatformHeadlessRenderer, PlatformKeyboardLayout, PlatformKeyboardMapper, PlatformTextSystem,
     PromptButton, SharedString, SystemNotification, SystemNotificationResponse, Task, TestDisplay,
-    TestWindow, ThermalState, WindowAppearance, WindowParams,
+    TestWindow, ThermalState, WindowAppearance, WindowButtonLayout, WindowParams,
 };
 #[cfg(any(test, feature = "test-support"))]
 use crate::{DisplayId, NoopTextSystem, PathPromptOptions};
@@ -54,6 +54,9 @@ pub(crate) struct TestPlatform {
     menus: RefCell<Vec<OwnedMenu>>,
     pub(crate) app_lifecycle_callback: RefCell<Option<Box<dyn FnMut(AppLifecyclePhase)>>>,
     pub(crate) memory_warning_callback: RefCell<Option<Box<dyn FnMut()>>>,
+    button_layout: Cell<Option<WindowButtonLayout>>,
+    #[cfg(any(test, feature = "test-support"))]
+    windows: RefCell<Vec<Weak<Mutex<crate::TestWindowState>>>>,
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -219,6 +222,9 @@ impl TestPlatform {
             menus: Default::default(),
             app_lifecycle_callback: Default::default(),
             memory_warning_callback: Default::default(),
+            button_layout: Cell::new(None),
+            #[cfg(any(test, feature = "test-support"))]
+            windows: Default::default(),
         })
     }
 
@@ -332,6 +338,24 @@ impl TestPlatform {
         _answers: &[PromptButton],
     ) -> oneshot::Receiver<usize> {
         oneshot::channel().1
+    }
+
+    /// Replaces the window button layout and notifies every open window, as
+    /// the Linux platforms do when the desktop setting changes.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn simulate_button_layout(&self, layout: Option<WindowButtonLayout>) {
+        self.button_layout.set(layout);
+        let windows = {
+            let mut windows = self.windows.borrow_mut();
+            windows.retain(|window| window.strong_count() > 0);
+            windows
+                .iter()
+                .filter_map(|window| window.upgrade().map(TestWindow))
+                .collect::<Vec<_>>()
+        };
+        for window in windows {
+            window.notify_button_layout_changed();
+        }
     }
 
     pub(crate) fn set_active_window(&self, window: Option<TestWindow>) {
@@ -543,6 +567,8 @@ impl Platform for TestPlatform {
                 .unwrap_or_else(|| Rc::new(TestDisplay::new())),
             renderer,
         );
+        #[cfg(any(test, feature = "test-support"))]
+        self.windows.borrow_mut().push(Rc::downgrade(&window.0));
         match window_bounds {
             crate::WindowBounds::Maximized(_) => crate::PlatformWindow::zoom(&window),
             crate::WindowBounds::Fullscreen(_) => crate::PlatformWindow::toggle_fullscreen(&window),
@@ -553,6 +579,10 @@ impl Platform for TestPlatform {
 
     fn window_appearance(&self) -> WindowAppearance {
         WindowAppearance::Light
+    }
+
+    fn button_layout(&self) -> Option<WindowButtonLayout> {
+        self.button_layout.get()
     }
 
     fn open_url(&self, url: &str) {
