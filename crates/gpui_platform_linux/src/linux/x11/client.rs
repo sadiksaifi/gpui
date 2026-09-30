@@ -113,6 +113,45 @@ impl Deref for WindowRef {
     }
 }
 
+/// A focus change that a click may have caused.
+///
+/// A click-to-focus window manager focuses the window before it replays the click, so the
+/// click arrives right after the focus change. A focus change from the keyboard is followed
+/// by no click at all, and a later click on the already active window is an ordinary one.
+#[derive(Clone, Copy, Debug)]
+struct ActivationFocus {
+    window: xproto::Window,
+    focused_at: Instant,
+}
+
+impl ActivationFocus {
+    /// How long after the focus change a window manager's replayed click can arrive.
+    const CLICK_DELAY: Duration = Duration::from_millis(250);
+
+    /// Whether a button press in `window` at `now` is the click that caused this focus change.
+    fn activated_by(self, window: xproto::Window, now: Instant) -> bool {
+        self.window == window && now.saturating_duration_since(self.focused_at) <= Self::CLICK_DELAY
+    }
+}
+
+#[cfg(test)]
+mod activation_focus_tests {
+    use super::*;
+
+    #[test]
+    fn only_a_click_right_after_a_focus_change_activated_the_window() {
+        let focused_at = Instant::now();
+        let focus = ActivationFocus {
+            window: 7,
+            focused_at,
+        };
+        assert!(focus.activated_by(7, focused_at + Duration::from_millis(20)));
+        assert!(!focus.activated_by(8, focused_at + Duration::from_millis(20)));
+        // A window focused from the keyboard and clicked later is already active.
+        assert!(!focus.activated_by(7, focused_at + Duration::from_secs(2)));
+    }
+}
+
 enum RefreshState {
     Hidden {
         refresh_rate: Duration,
@@ -213,6 +252,9 @@ pub(crate) struct X11ClientState {
     pub(crate) windows: FxHashMap<xproto::Window, WindowRef>,
     pub(crate) mouse_focused_window: Option<xproto::Window>,
     pub(crate) keyboard_focused_window: Option<xproto::Window>,
+    /// A window that just gained focus, until the pointer moves or a key is pressed. A button
+    /// press in it soon after is the click that activated it.
+    activation_click_window: Option<ActivationFocus>,
     pub(crate) xkb: xkbc::State,
     keyboard_layout: LinuxKeyboardLayout,
     pub(crate) ximc: Option<X11rbClient<Rc<XCBConnection>>>,
@@ -535,6 +577,7 @@ impl X11Connection {
                 windows: FxHashMap::default(),
                 mouse_focused_window: None,
                 keyboard_focused_window: None,
+                activation_click_window: None,
                 xkb: xkb_state,
                 keyboard_layout,
                 ximc,
@@ -1072,6 +1115,17 @@ impl X11Client {
                 let window = self.get_window(event.event)?;
                 window.set_active(true);
                 let mut state = self.0.borrow_mut();
+                // Click-to-focus window managers focus the window before replaying the click
+                // that activated it.
+                if event.mode == xproto::NotifyMode::NORMAL
+                    && event.detail != xproto::NotifyDetail::POINTER
+                    && state.keyboard_focused_window != Some(event.event)
+                {
+                    state.activation_click_window = Some(ActivationFocus {
+                        window: event.event,
+                        focused_at: Instant::now(),
+                    });
+                }
                 state.keyboard_focused_window = Some(event.event);
                 if let Some(handler) = state.xim_handler.as_mut() {
                     handler.window = event.event;
@@ -1086,6 +1140,7 @@ impl X11Client {
                 // Set last scroll values to `None` so that a large delta isn't created if scrolling is done outside the window (the valuator is global)
                 reset_all_pointer_device_scroll_positions(&mut state.pointer_device_states);
                 state.keyboard_focused_window = None;
+                state.activation_click_window = None;
                 if let Some(compose_state) = state.compose_state.as_mut() {
                     compose_state.reset();
                 }
@@ -1156,6 +1211,7 @@ impl X11Client {
             Event::KeyPress(event) => {
                 let window = self.get_window(event.event)?;
                 let mut state = self.0.borrow_mut();
+                state.activation_click_window = None;
 
                 let modifiers = modifiers_from_state(event.state);
                 state.modifiers = modifiers;
@@ -1282,6 +1338,10 @@ impl X11Client {
                         state.last_mouse_button = Some(button);
                         state.last_location = position;
                         let current_count = state.current_count;
+                        let first_mouse = state
+                            .activation_click_window
+                            .take()
+                            .is_some_and(|focus| focus.activated_by(event.event, Instant::now()));
 
                         drop(state);
                         window.handle_input(PlatformInput::MouseDown(gpui::MouseDownEvent {
@@ -1289,7 +1349,7 @@ impl X11Client {
                             position,
                             modifiers,
                             click_count: current_count,
-                            first_mouse: false,
+                            first_mouse,
                         }));
                     }
                     Some(ButtonOrScroll::Scroll(direction)) => {
@@ -1381,9 +1441,13 @@ impl X11Client {
                 );
                 let modifiers = modifiers_from_xinput_info(event.mods);
                 state.modifiers = modifiers;
+                let pointer_moved = event.valuator_mask[0] & 3 != 0;
+                if pointer_moved {
+                    state.activation_click_window = None;
+                }
                 drop(state);
 
-                if event.valuator_mask[0] & 3 != 0 {
+                if pointer_moved {
                     window.handle_input(PlatformInput::MouseMove(gpui::MouseMoveEvent {
                         position,
                         pressed_button,
