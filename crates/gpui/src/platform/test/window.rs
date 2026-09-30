@@ -131,13 +131,39 @@ impl TestWindow {
         }
     }
 
+    /// Simulates an assistive technology connecting to this window. Returns
+    /// false when the window did not initialize accessibility.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn simulate_accessibility_activation(&self) {
-        let callbacks = self.0.lock().a11y_callbacks.take();
-        if let Some(callbacks) = callbacks {
+    pub(crate) fn simulate_accessibility_activation(&self) -> bool {
+        self.with_a11y_callbacks(|callbacks| {
             (callbacks.activation)();
-            self.0.lock().a11y_callbacks = Some(callbacks);
-        }
+        })
+    }
+
+    /// Simulates the assistive technology disconnecting from this window.
+    /// Returns false when the window did not initialize accessibility.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn simulate_accessibility_deactivation(&self) -> bool {
+        self.with_a11y_callbacks(|callbacks| (callbacks.deactivation)())
+    }
+
+    /// Simulates an assistive technology requesting an action. Returns false
+    /// when the window did not initialize accessibility.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn simulate_accessibility_action(&self, request: accesskit::ActionRequest) -> bool {
+        self.with_a11y_callbacks(|callbacks| (callbacks.action)(request))
+    }
+
+    /// Runs `f` with the window's accessibility callbacks outside the window
+    /// lock, because they call back into GPUI.
+    #[cfg(any(test, feature = "test-support"))]
+    fn with_a11y_callbacks(&self, f: impl FnOnce(&crate::A11yCallbacks)) -> bool {
+        let Some(callbacks) = self.0.lock().a11y_callbacks.take() else {
+            return false;
+        };
+        f(&callbacks);
+        self.0.lock().a11y_callbacks.get_or_insert(callbacks);
+        true
     }
 
     pub(crate) fn new(
