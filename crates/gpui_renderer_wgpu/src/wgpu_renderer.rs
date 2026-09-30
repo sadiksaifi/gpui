@@ -1,4 +1,5 @@
 use crate::wgpu_backdrop::BackdropRenderer;
+use crate::wgpu_client_frame::ClientFrameRenderer;
 use crate::{CompositorGpuHint, DeviceErrorState, WgpuAtlas, WgpuContext};
 use anyhow::{Context as _, Result};
 use bytemuck::{Pod, Zeroable};
@@ -169,6 +170,7 @@ struct InstanceBindings {
     monochrome_sprites: InstanceBinding,
     subpixel_sprites: InstanceBinding,
     polychrome_sprites: InstanceBinding,
+    client_frame_shadows: InstanceBinding,
 }
 
 struct WgpuBindGroupLayouts {
@@ -206,6 +208,7 @@ struct WgpuResources {
     globals_bind_group: wgpu::BindGroup,
     instance_data: InstanceData,
     backdrop: BackdropRenderer,
+    client_frame: ClientFrameRenderer,
 }
 
 struct CachedTextureBindGroup {
@@ -1339,6 +1342,7 @@ impl WgpuRendererCore {
         });
         let max_texture_size = device.limits().max_texture_dimension_2d;
         let backdrop = BackdropRenderer::new(&device, target_format);
+        let client_frame = ClientFrameRenderer::new(&device, target_format, DEPTH_FORMAT);
 
         Self {
             resources: WgpuResources {
@@ -1352,6 +1356,7 @@ impl WgpuRendererCore {
                 globals_bind_group,
                 instance_data,
                 backdrop,
+                client_frame,
             },
             atlas,
             gamma_offset,
@@ -1389,6 +1394,8 @@ impl WgpuRendererCore {
             self.uses_texture_instance_data,
         );
         self.resources.backdrop = BackdropRenderer::new(&self.resources.device, surface_format);
+        self.resources.client_frame =
+            ClientFrameRenderer::new(&self.resources.device, surface_format, DEPTH_FORMAT);
     }
 
     fn resources_mut(&mut self) -> &mut WgpuResources {
@@ -1481,6 +1488,12 @@ impl WgpuRendererCore {
         resources
             .backdrop
             .prepare(&resources.device, &resources.queue, scene, target);
+        if let Some(client_frame) = &scene.client_frame {
+            let resources = self.resources();
+            resources
+                .client_frame
+                .prepare(&resources.queue, client_frame);
+        }
         self.ensure_depth_texture(size);
         let depth_view = &self
             .depth_texture
@@ -1675,6 +1688,21 @@ impl WgpuRendererCore {
                     PrimitiveBatch::NativeViews(_) => {}
                 }
             }
+
+            if let Some(client_frame) = &scene.client_frame {
+                // The frame applies after every primitive. Its shadows sit in front of every
+                // quad, and the mask ignores depth.
+                pass.set_viewport(0.0, 0.0, viewport_width, viewport_height, 1.0, 1.0);
+                self.resources().client_frame.draw_mask(&mut pass);
+                // The mask replaced the globals in group 0, which the shadow pipeline reads.
+                pass.set_bind_group(0, &self.resources().globals_bind_group, &[]);
+                self.draw_instances(
+                    &instance_bindings.client_frame_shadows,
+                    &self.resources().pipelines.shadows,
+                    instance_range(0..client_frame.shadows.len()),
+                    &mut pass,
+                );
+            }
             if let Some(queries) = queries {
                 queries.pass_ending(&mut pass);
             }
@@ -1758,6 +1786,14 @@ impl WgpuRendererCore {
                 "polychrome_sprites_bind_group",
                 instance_offset,
                 &scene.polychrome_sprites,
+            )?,
+            client_frame_shadows: self.write_instance_binding(
+                "client_frame_shadows_bind_group",
+                instance_offset,
+                scene
+                    .client_frame
+                    .as_ref()
+                    .map_or(&[][..], |frame| frame.shadows.as_slice()),
             )?,
         })
     }
@@ -3385,5 +3421,98 @@ mod tests {
                 view: Bgra8UnormSrgb,
             })
         );
+    }
+
+    #[cfg(target_os = "linux")]
+    fn client_frame_test_quad(size: f32, color: Hsla) -> Quad {
+        let bounds = Bounds {
+            origin: Point {
+                x: 0.0.into(),
+                y: 0.0.into(),
+            },
+            size: Size {
+                width: size.into(),
+                height: size.into(),
+            },
+        };
+        Quad {
+            order: 0,
+            border_style: BorderStyle::Solid,
+            bounds,
+            content_mask: ContentMask { bounds },
+            background: color.into(),
+            border_color: color,
+            corner_radii: Corners::default(),
+            border_widths: Edges::default(),
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn assert_client_frame_pixel(image: &image::RgbaImage, x: u32, y: u32, expected: [u8; 4]) {
+        assert_eq!(image.get_pixel(x, y).0, expected, "pixel ({x}, {y})");
+    }
+
+    #[cfg(target_os = "linux")]
+    fn client_frame(tiling: gpui::Tiling) -> Option<gpui::ScaledClientFrame> {
+        let frame = gpui::ClientFrame {
+            inset: gpui::px(8.0),
+            corner_radius: gpui::px(8.0),
+            tiling,
+            shadows: smallvec::smallvec![
+                gpui::BoxShadow::new(gpui::px(0.0), gpui::px(0.0), gpui::blue())
+                    .spread_radius(gpui::px(4.0)),
+            ],
+        };
+        gpui::ScaledClientFrame::new(&frame, gpui::size(gpui::px(64.0), gpui::px(64.0)), 1.0)
+    }
+
+    #[cfg(target_os = "linux")]
+    const CLIENT_FRAME_RED: [u8; 4] = [255, 0, 0, 255];
+    #[cfg(target_os = "linux")]
+    const CLIENT_FRAME_BLUE: [u8; 4] = [0, 0, 255, 255];
+    #[cfg(target_os = "linux")]
+    const CLIENT_FRAME_TRANSPARENT: [u8; 4] = [0, 0, 0, 0];
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn headless_renderer_client_frame_clears_outside_the_shape_and_draws_shadows()
+    -> anyhow::Result<()> {
+        let mut renderer = WgpuHeadlessRenderer::new()?;
+        let mut scene = Scene::default();
+        scene.insert_primitive(client_frame_test_quad(64.0, gpui::red()));
+        scene.finish();
+        scene.client_frame = client_frame(gpui::Tiling::default());
+
+        let image = renderer.render_scene_to_image(&scene, device_size(64, 64))?;
+        assert_client_frame_pixel(&image, 32, 32, CLIENT_FRAME_RED);
+        assert_client_frame_pixel(&image, 8, 32, CLIENT_FRAME_RED);
+        assert_client_frame_pixel(&image, 5, 32, CLIENT_FRAME_BLUE);
+        assert_client_frame_pixel(&image, 1, 32, CLIENT_FRAME_TRANSPARENT);
+        assert_client_frame_pixel(&image, 62, 62, CLIENT_FRAME_TRANSPARENT);
+        // Outside the rounded corner, where the shadow's own rounded rectangle reaches.
+        assert_client_frame_pixel(&image, 8, 8, CLIENT_FRAME_BLUE);
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn headless_renderer_client_frame_keeps_tiled_edges() -> anyhow::Result<()> {
+        let mut renderer = WgpuHeadlessRenderer::new()?;
+        let mut scene = Scene::default();
+        scene.insert_primitive(client_frame_test_quad(64.0, gpui::red()));
+        scene.finish();
+        scene.client_frame = client_frame(gpui::Tiling {
+            left: true,
+            top: true,
+            ..Default::default()
+        });
+
+        let image = renderer.render_scene_to_image(&scene, device_size(64, 64))?;
+        assert_client_frame_pixel(&image, 0, 0, CLIENT_FRAME_RED);
+        assert_client_frame_pixel(&image, 0, 32, CLIENT_FRAME_RED);
+        assert_client_frame_pixel(&image, 32, 0, CLIENT_FRAME_RED);
+        assert_client_frame_pixel(&image, 58, 32, CLIENT_FRAME_BLUE);
+        assert_client_frame_pixel(&image, 62, 62, CLIENT_FRAME_TRANSPARENT);
+        Ok(())
     }
 }

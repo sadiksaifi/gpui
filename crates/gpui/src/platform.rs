@@ -20,13 +20,13 @@ mod test;
 mod visual_test;
 
 use crate::{
-    Action, AnyWindowHandle, App, AsyncWindowContext, BackgroundExecutor, Bounds, Corners,
-    DEFAULT_WINDOW_SIZE, DevicePixels, DispatchEventResult, Edges, ExternalDragPayload, Font,
-    FontId, FontMetrics, FontRun, ForegroundExecutor, Global, GlyphId, GpuSpecs, Hsla, ImageSource,
-    Keymap, LineLayout, MissingGlyphSink, NativeKeyEvent, Pixels, PlatformGestures, PlatformInput,
-    Point, Priority, RenderGlyphParams, RenderImage, RenderImageParams, RenderSvgParams, Scene,
-    ShapedGlyph, ShapedRun, SharedString, Size, SvgRenderer, SystemWindowTab, Task, Window,
-    WindowControlArea, hash, point, px, size,
+    Action, AnyWindowHandle, App, AsyncWindowContext, BackgroundExecutor, Bounds, BoxShadow,
+    Corners, DEFAULT_WINDOW_SIZE, DevicePixels, DispatchEventResult, Edges, ExternalDragPayload,
+    Font, FontId, FontMetrics, FontRun, ForegroundExecutor, Global, GlyphId, GpuSpecs, Hsla,
+    ImageSource, Keymap, LineLayout, MissingGlyphSink, NativeKeyEvent, Pixels, PlatformGestures,
+    PlatformInput, Point, Priority, RenderGlyphParams, RenderImage, RenderImageParams,
+    RenderSvgParams, Scene, ShapedGlyph, ShapedRun, SharedString, Size, SvgRenderer,
+    SystemWindowTab, Task, Window, WindowControlArea, hash, point, px, size,
 };
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 use anyhow::bail;
@@ -1034,6 +1034,25 @@ impl Tiling {
     pub fn is_tiled(&self) -> bool {
         self.top || self.left || self.right || self.bottom
     }
+}
+
+/// The frame a renderer draws around a client-decorated window, set with
+/// [`Window::set_client_frame`].
+///
+/// The window's shape is its bounds inset by `inset` on every untiled edge. After drawing a
+/// frame, the renderer clears the pixels outside the shape and draws `shadows` there. A corner
+/// is rounded only when both of its edges are untiled.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ClientFrame {
+    /// The width of the area outside the shape on untiled edges, usually the value passed to
+    /// [`Window::set_client_inset`].
+    pub inset: Pixels,
+    /// The radius of the shape's rounded corners.
+    pub corner_radius: Pixels,
+    /// The window's tiled edges.
+    pub tiling: Tiling,
+    /// Drop shadows drawn outside the shape. Inset shadows are ignored.
+    pub shadows: SmallVec<[BoxShadow; 2]>,
 }
 
 /// Callbacks for the accessibility adapter.
