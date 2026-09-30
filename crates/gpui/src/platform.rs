@@ -1356,7 +1356,8 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     fn is_simple_fullscreen(&self) -> bool {
         false
     }
-    #[cfg(target_os = "macos")]
+    /// Sets the position of the macOS traffic light buttons. Other platforms
+    /// have no traffic lights and ignore it.
     fn set_traffic_light_position(&self, _position: Point<Pixels>) {}
     #[cfg(target_os = "macos")]
     fn set_native_titlebar_visibility(&self, _visible: bool) {}
