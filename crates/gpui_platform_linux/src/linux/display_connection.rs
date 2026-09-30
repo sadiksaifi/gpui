@@ -2,7 +2,7 @@ use std::{path::PathBuf, rc::Rc};
 
 use gpui::{
     AnyWindowHandle, ClipboardItem, CursorStyle, GraphicalEnvironment, PlatformDisplay,
-    PlatformKeyboardLayout, PlatformWindow, WindowParams, WindowingModes,
+    PlatformKeyboardLayout, PlatformWindow, WindowBackgroundSupport, WindowParams, WindowingModes,
 };
 
 #[cfg(feature = "wayland")]
@@ -102,6 +102,15 @@ impl DisplayConnection {
 
     pub(crate) fn compositor_name(&self) -> &'static str {
         dispatch!(self, connection => connection.compositor_name(), headless => "headless")
+    }
+
+    /// Which see-through window backgrounds this connection can show. Headless shows none.
+    pub(crate) fn window_background_support(&self) -> WindowBackgroundSupport {
+        dispatch!(
+            self,
+            connection => connection.window_background_support(),
+            headless => WindowBackgroundSupport::NONE
+        )
     }
 
     /// Whether a window is open.

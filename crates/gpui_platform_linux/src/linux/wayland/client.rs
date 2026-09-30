@@ -108,8 +108,8 @@ use gpui::{
     KeyUpEvent, Keystroke, Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent,
     MouseExitEvent, MouseMoveEvent, MouseUpEvent, NavigationDirection, Pixels, PlatformDisplay,
     PlatformFrameSignal, PlatformInput, PlatformKeyboardLayout, PlatformWindow, Point, ScrollDelta,
-    ScrollEvent, ScrollSource, SharedString, Size, TouchPhase, WindowButtonLayout, WindowKind,
-    WindowParams, point, px, size,
+    ScrollEvent, ScrollSource, SharedString, Size, TouchPhase, WindowBackgroundSupport,
+    WindowButtonLayout, WindowKind, WindowParams, point, px, size,
 };
 use gpui_renderer_wgpu::{CompositorGpuHint, GpuContext};
 use wayland_protocols::wp::linux_dmabuf::zv1::client::{
@@ -1524,6 +1524,17 @@ impl WaylandConnection {
 
     pub(crate) fn compositor_name(&self) -> &'static str {
         "Wayland"
+    }
+
+    pub(crate) fn window_background_support(&self) -> WindowBackgroundSupport {
+        // Wayland compositors always composite surfaces, so a transparent surface shows what
+        // is behind it. Blur needs the ext-background-effect or KDE blur protocol.
+        let state = self.0.borrow();
+        WindowBackgroundSupport {
+            transparent: true,
+            blurred: state.globals.background_effects_manager.is_some()
+                || state.globals.kde_blur_manager.is_some(),
+        }
     }
 
     pub(crate) fn window_identifier(
