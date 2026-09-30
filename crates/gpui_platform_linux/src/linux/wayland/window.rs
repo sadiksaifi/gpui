@@ -1989,6 +1989,13 @@ impl PlatformWindow for WaylandWindow {
         }
     }
 
+    fn activate_with_token(&self, token: &str) {
+        let state = self.borrow();
+        if let Some(activation) = &state.globals.activation {
+            activation.activate(token.to_owned(), &state.surface);
+        }
+    }
+
     fn request_attention(&self) {
         let state = self.borrow();
         if state.active {
