@@ -24,6 +24,8 @@ use gpui_util::{ResultExt as _, new_std_command};
 #[cfg(any(feature = "wayland", feature = "x11"))]
 use xkbcommon::xkb::{self, Keycode, Keysym, State};
 
+#[cfg(any(feature = "wayland", feature = "x11"))]
+use crate::linux::TitlebarDoubleClickAction;
 use crate::linux::{
     Backend, DisplayConnection, HeadlessConnection, LinuxDispatcher, PriorityQueueCalloopReceiver,
     select_backend,
@@ -88,6 +90,8 @@ pub(crate) struct LinuxCommon {
     pub(crate) auto_hide_scrollbars: bool,
     pub(crate) button_layout: WindowButtonLayout,
     pub(crate) text_scale_factor: f32,
+    #[cfg(any(feature = "wayland", feature = "x11"))]
+    pub(crate) titlebar_double_click_action: TitlebarDoubleClickAction,
     pub(crate) callbacks: PlatformHandlers,
     pub(crate) signal: LoopSignal,
     pub(crate) menus: Vec<OwnedMenu>,
@@ -140,6 +144,8 @@ impl LinuxCommon {
             auto_hide_scrollbars: false,
             button_layout: WindowButtonLayout::linux_default(),
             text_scale_factor: 1.0,
+            #[cfg(any(feature = "wayland", feature = "x11"))]
+            titlebar_double_click_action: TitlebarDoubleClickAction::default(),
             callbacks,
             signal,
             menus: Vec::new(),

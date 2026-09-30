@@ -10,6 +10,8 @@ use futures::future::BoxFuture;
 
 use gpui::{BackgroundExecutor, Task, WindowAppearance};
 
+use crate::linux::TitlebarDoubleClickAction;
+
 pub(super) enum Event {
     WindowAppearance(WindowAppearance),
     #[cfg_attr(feature = "x11", allow(dead_code))]
@@ -17,6 +19,7 @@ pub(super) enum Event {
     #[cfg_attr(feature = "x11", allow(dead_code))]
     CursorSize(u32),
     ButtonLayout(String),
+    TitlebarDoubleClickAction(TitlebarDoubleClickAction),
     #[cfg_attr(feature = "x11", allow(dead_code))]
     TextScaleFactor(f32),
 }
@@ -75,6 +78,18 @@ async fn listen(sender: Sender<Event>) -> anyhow::Result<()> {
         sender.send(Event::ButtonLayout(initial_layout))?;
     }
 
+    if let Ok(initial_action) = settings
+        .read::<String>(
+            "org.gnome.desktop.wm.preferences",
+            "action-double-click-titlebar",
+        )
+        .await
+    {
+        sender.send(Event::TitlebarDoubleClickAction(
+            TitlebarDoubleClickAction::parse(&initial_action),
+        ))?;
+    }
+
     if let Ok(initial_scale) = settings
         .read::<f64>("org.gnome.desktop.interface", "text-scaling-factor")
         .await
@@ -122,6 +137,24 @@ async fn listen(sender: Sender<Event>) -> anyhow::Result<()> {
         listeners.push(Box::pin(async move {
             while let Some(layout) = button_layout_changed.next().await {
                 sender.send(Event::ButtonLayout(layout?))?;
+            }
+            anyhow::Ok(())
+        }));
+    }
+
+    if let Ok(mut titlebar_action_changed) = settings
+        .receive_setting_changed_with_args::<String>(
+            "org.gnome.desktop.wm.preferences",
+            "action-double-click-titlebar",
+        )
+        .await
+    {
+        let sender = sender.clone();
+        listeners.push(Box::pin(async move {
+            while let Some(action) = titlebar_action_changed.next().await {
+                sender.send(Event::TitlebarDoubleClickAction(
+                    TitlebarDoubleClickAction::parse(&action?),
+                ))?;
             }
             anyhow::Ok(())
         }));

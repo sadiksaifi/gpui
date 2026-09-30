@@ -419,7 +419,7 @@ pub(crate) struct WaylandClientState {
     graphical_environment: GraphicalEnvironment,
     /// Long-lived sources this client registered on the loop, removed when it drops.
     registrations: Vec<RegistrationToken>,
-    common: Rc<RefCell<LinuxCommon>>,
+    pub(crate) common: Rc<RefCell<LinuxCommon>>,
     ime_enabled: Option<bool>,
 }
 
@@ -1184,6 +1184,15 @@ impl WaylandConnection {
                             for window in client.windows.values_mut() {
                                 window.set_button_layout();
                             }
+                        }
+                    }
+                    XDPEvent::TitlebarDoubleClickAction(action) => {
+                        if let Some(client) = client.0.upgrade() {
+                            client
+                                .borrow()
+                                .common
+                                .borrow_mut()
+                                .titlebar_double_click_action = action;
                         }
                     }
                     XDPEvent::CursorTheme(theme) => {
