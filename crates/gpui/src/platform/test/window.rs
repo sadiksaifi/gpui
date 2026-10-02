@@ -98,6 +98,7 @@ pub(crate) struct TestWindowState {
     decorations: Decorations,
     external_drag_files: Vec<(PathBuf, bool)>,
     start_external_drag_result: bool,
+    bounds_requests: Vec<(Bounds<Pixels>, Option<DisplayId>)>,
 }
 
 #[derive(Clone)]
@@ -177,6 +178,7 @@ impl TestWindow {
             None => Arc::new(HeadlessAtlas::default()),
         };
         Self(Rc::new(Mutex::new(TestWindowState {
+            bounds_requests: Vec::new(),
             a11y_callbacks: None,
             bounds: params.window_bounds.get_bounds(),
             display,
@@ -330,6 +332,11 @@ impl TestWindow {
 
     pub fn traffic_light_position_updates(&self) -> Vec<Point<Pixels>> {
         self.0.lock().traffic_light_position_updates.clone()
+    }
+
+    /// Every bounds and display passed to `set_bounds`, oldest first.
+    pub fn bounds_requests(&self) -> Vec<(Bounds<Pixels>, Option<DisplayId>)> {
+        self.0.lock().bounds_requests.clone()
     }
 
     /// Every [`TestWindowRequest`] made of this window, oldest first.
@@ -552,6 +559,12 @@ impl PlatformWindow for TestWindow {
     fn resize(&mut self, size: Size<Pixels>) {
         let mut lock = self.0.lock();
         lock.bounds.size = size;
+    }
+
+    fn set_bounds(&mut self, bounds: Bounds<Pixels>, display_id: Option<DisplayId>) {
+        let mut lock = self.0.lock();
+        lock.bounds = bounds;
+        lock.bounds_requests.push((bounds, display_id));
     }
 
     fn scale_factor(&self) -> f32 {
