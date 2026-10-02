@@ -449,6 +449,14 @@ impl WaylandSurfaceState {
         }
     }
 
+    /// Whether xdg-foreign can export this surface as a parent for another program's
+    /// window. `zxdg_exporter_v2.export_toplevel` raises a fatal `invalid_surface`
+    /// error, which disconnects the whole application, for a surface without the
+    /// `xdg_toplevel` role.
+    fn exports_as_external_parent(&self) -> bool {
+        self.toplevel().is_some()
+    }
+
     fn xdg_surface(&self) -> Option<&xdg_surface::XdgSurface> {
         match self {
             WaylandSurfaceState::Xdg(WaylandXdgSurfaceState { xdg_surface, .. }) => {
@@ -1814,6 +1822,47 @@ impl rwh::HasDisplayHandle for WaylandWindow {
 }
 
 impl PlatformWindow for WaylandWindow {
+    fn export_external_parent(&self) -> gpui::Task<Option<gpui::ExternalWindowParent>> {
+        let state = self.0.state.borrow();
+        if !state.surface_state.exports_as_external_parent() {
+            return gpui::Task::ready(None);
+        }
+        let surface = state.surface.clone();
+        let Some(backend) = surface.backend().upgrade() else {
+            return gpui::Task::ready(None);
+        };
+        let connection = wayland_client::Connection::from_backend(backend);
+        let (sender, receiver) = futures::channel::oneshot::channel();
+        // ashpd's exporter cannot be cancelled while its internal worker owns the request.
+        // This worker always drains that future and retains an owned backend, so cancellation
+        // and application teardown cannot leave a borrowed wl_display pointer in use.
+        let spawned = std::thread::Builder::new()
+            .name("gpui-window-parent".into())
+            .spawn(move || {
+                let parent =
+                    futures::executor::block_on(ashpd::WindowIdentifier::from_wayland(&surface))
+                        .map(|identifier| (identifier, connection));
+                if let Err(parent) = sender.send(parent) {
+                    drop(parent);
+                }
+            });
+        if spawned.is_err() {
+            return gpui::Task::ready(None);
+        }
+        state.globals.executor.spawn(async move {
+            receiver
+                .await
+                .ok()
+                .flatten()
+                .map(|(identifier, connection)| {
+                    gpui::ExternalWindowParent::new(
+                        identifier.to_string(),
+                        (identifier, connection),
+                    )
+                })
+        })
+    }
+
     fn bounds(&self) -> Bounds<Pixels> {
         self.borrow().bounds
     }
@@ -2772,6 +2821,39 @@ mod layer_shell_size_tests {
             layer.configured_size(0, 0, drawable),
             size(px(800.), px(56.))
         );
+    }
+}
+
+#[cfg(test)]
+mod external_parent_tests {
+    use super::*;
+    use std::os::unix::net::UnixStream;
+    use wayland_client::Connection;
+
+    fn connection() -> Connection {
+        // Exercise surface roles without a display server.
+        let (client, _server) = UnixStream::pair().unwrap();
+        Connection::from_socket(client).unwrap()
+    }
+
+    #[test]
+    fn only_toplevels_export_as_external_parents() {
+        let connection = connection();
+        let backend = connection.backend().downgrade();
+        let toplevel = WaylandSurfaceState::Xdg(WaylandXdgSurfaceState {
+            xdg_surface: xdg_surface::XdgSurface::inert(backend.clone()),
+            toplevel: xdg_toplevel::XdgToplevel::inert(backend.clone()),
+            decoration: None,
+            dialog: None,
+        });
+        assert!(toplevel.exports_as_external_parent());
+
+        let layer = WaylandSurfaceState::LayerShell(WaylandLayerSurfaceState::new(
+            zwlr_layer_surface_v1::ZwlrLayerSurfaceV1::inert(backend),
+            Anchor::all(),
+            size(px(0.), px(38.)),
+        ));
+        assert!(!layer.exports_as_external_parent());
     }
 }
 
