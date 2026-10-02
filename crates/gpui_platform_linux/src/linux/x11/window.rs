@@ -4,11 +4,11 @@ use x11rb::connection::RequestConnection;
 use crate::linux::{TitlebarDoubleClickAction, X11ClientStatePtr};
 use gpui::MouseButton;
 use gpui::{
-    AnyWindowHandle, Bounds, Decorations, DevicePixels, ForegroundExecutor, GpuSpecs, Modifiers,
-    NativeKeyEvent, Pixels, PlatformAtlas, PlatformDisplay, PlatformInput, PlatformInputHandler,
-    PlatformWindow, Point, PromptButton, PromptLevel, RequestFrameOptions, ResizeEdge,
-    ScaledPixels, Scene, Size, Tiling, WindowAppearance, WindowBackgroundAppearance, WindowBounds,
-    WindowControlArea, WindowControls, WindowDecorations, WindowKind, WindowParams,
+    AnyWindowHandle, Bounds, Decorations, DevicePixels, DisplayId, ForegroundExecutor, GpuSpecs,
+    Modifiers, NativeKeyEvent, Pixels, PlatformAtlas, PlatformDisplay, PlatformInput,
+    PlatformInputHandler, PlatformWindow, Point, PromptButton, PromptLevel, RequestFrameOptions,
+    ResizeEdge, ScaledPixels, Scene, Size, Tiling, WindowAppearance, WindowBackgroundAppearance,
+    WindowBounds, WindowControlArea, WindowControls, WindowDecorations, WindowKind, WindowParams,
     WindowVisibility, popup::PopupNotSupportedError, px,
 };
 use gpui_renderer_wgpu::{CompositorGpuHint, WgpuRenderer, WgpuSurfaceConfig};
@@ -1636,6 +1636,48 @@ impl X11WindowStatePtr {
     }
 }
 
+/// Converts visible content bounds to the bounds of the X11 window, which also holds the
+/// client frame's shadow gutter. `insets` are the gutter's `[left, right, top, bottom]`
+/// widths, as published in `_GTK_FRAME_EXTENTS`.
+fn window_bounds_for_content(
+    content: Bounds<DevicePixels>,
+    [left, right, top, bottom]: [u32; 4],
+) -> Bounds<DevicePixels> {
+    let [left, right, top, bottom] = [left, right, top, bottom].map(|inset| inset as i32);
+    Bounds {
+        origin: Point {
+            x: DevicePixels(content.origin.x.0 - left),
+            y: DevicePixels(content.origin.y.0 - top),
+        },
+        size: Size {
+            width: DevicePixels(content.size.width.0 + left + right),
+            height: DevicePixels(content.size.height.0 + top + bottom),
+        },
+    }
+}
+
+#[cfg(test)]
+mod set_bounds_tests {
+    use super::*;
+    use gpui::{point, size};
+
+    #[test]
+    fn set_bounds_keeps_the_content_a_window_opened_with() {
+        let content = Bounds {
+            origin: point(DevicePixels(100), DevicePixels(200)),
+            size: size(DevicePixels(900), DevicePixels(580)),
+        };
+        let window = window_bounds_for_content(content, [24, 24, 24, 24]);
+        assert_eq!(window.origin, point(DevicePixels(76), DevicePixels(176)));
+        assert_eq!(window.size, size(DevicePixels(948), DevicePixels(628)));
+
+        // A tiled edge has no gutter.
+        let window = window_bounds_for_content(content, [0, 24, 24, 0]);
+        assert_eq!(window.origin, point(DevicePixels(100), DevicePixels(176)));
+        assert_eq!(window.size, size(DevicePixels(924), DevicePixels(604)));
+    }
+}
+
 impl PlatformWindow for X11Window {
     fn export_external_parent(&self) -> gpui::Task<Option<gpui::ExternalWindowParent>> {
         gpui::Task::ready(Some(gpui::ExternalWindowParent::new(
@@ -1719,6 +1761,47 @@ impl PlatformWindow for X11Window {
                 &xproto::ConfigureWindowAux::new()
                     .width(width)
                     .height(height),
+            ),
+        )
+        .log_err();
+        xcb_flush(&self.0.xcb);
+    }
+
+    fn set_bounds(&mut self, bounds: Bounds<Pixels>, display_id: Option<DisplayId>) {
+        let state = self.0.state.borrow();
+        let Some(client) = state.client.get_client() else {
+            return;
+        };
+        let display_id =
+            display_id.unwrap_or_else(|| DisplayId::new(client.0.borrow().x_root_index as u64));
+        // X11 displays are separate root windows here. An existing window cannot move between
+        // roots without recreation, so reject that request instead of positioning on the wrong root.
+        if display_id != state.display.id() {
+            log::warn!("X11 set_bounds cannot move a window to another screen");
+            return;
+        }
+        // `bounds` describe visible content, like the bounds a window opens with.
+        let bounds = window_bounds_for_content(
+            bounds.to_device_pixels(state.scale_factor),
+            state.last_insets,
+        );
+        let origin = bounds.origin;
+        let size = bounds.size;
+        if !state.size_limits.is_resizable {
+            state
+                .size_limits
+                .set_normal_hints(&self.0.xcb, self.0.x_window, size, state.scale_factor)
+                .log_err();
+        }
+        check_reply(
+            || "X11 ConfigureWindow failed for set_bounds",
+            self.0.xcb.configure_window(
+                self.0.x_window,
+                &xproto::ConfigureWindowAux::new()
+                    .x(origin.x.0)
+                    .y(origin.y.0)
+                    .width(size.width.0.max(1) as u32)
+                    .height(size.height.0.max(1) as u32),
             ),
         )
         .log_err();

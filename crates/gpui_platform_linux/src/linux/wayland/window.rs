@@ -42,12 +42,12 @@ use crate::linux::{
 };
 use gpui::MouseButton;
 use gpui::{
-    AnyWindowHandle, Bounds, Capslock, Corners, Decorations, DevicePixels, ExternalDragPayload,
-    FrameRequestSource, GpuSpecs, Modifiers, NativeKeyEvent, Pixels, PlatformAtlas,
-    PlatformDisplay, PlatformFrameSignal, PlatformInput, PlatformInputHandler, PlatformWindow,
-    Point, PromptButton, PromptLevel, RequestFrameOptions, ResizeEdge, Scene, Size, Tiling,
-    WindowAppearance, WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowControls,
-    WindowDecorations, WindowKind, WindowParams, WindowVisibility,
+    AnyWindowHandle, Bounds, Capslock, Corners, Decorations, DevicePixels, DisplayId,
+    ExternalDragPayload, FrameRequestSource, GpuSpecs, Modifiers, NativeKeyEvent, Pixels,
+    PlatformAtlas, PlatformDisplay, PlatformFrameSignal, PlatformInput, PlatformInputHandler,
+    PlatformWindow, Point, PromptButton, PromptLevel, RequestFrameOptions, ResizeEdge, Scene, Size,
+    Tiling, WindowAppearance, WindowBackgroundAppearance, WindowBounds, WindowControlArea,
+    WindowControls, WindowDecorations, WindowKind, WindowParams, WindowVisibility,
     layer_shell::{Anchor, LayerShellNotSupportedError},
     popup::PopupOptions,
     px, size,
@@ -1984,6 +1984,18 @@ impl PlatformWindow for WaylandWindow {
             .detach();
     }
 
+    fn set_bounds(&mut self, bounds: Bounds<Pixels>, _display_id: Option<DisplayId>) {
+        // Wayland leaves top-level placement and output selection to the compositor. Reuse the
+        // resize path so client geometry, decoration insets, and popup configuration stay consistent.
+        // `bounds` describe visible content, like the bounds a window opens with, and the surface
+        // also holds the client frame's shadow gutter.
+        let size = {
+            let state = self.borrow();
+            surface_size_for_content(bounds.size, state.inset(), state.tiling)
+        };
+        self.resize(size);
+    }
+
     fn scale_factor(&self) -> f32 {
         self.borrow().scale
     }
@@ -2785,6 +2797,44 @@ fn toplevel_size_limits(
     } else {
         let size = geometry_size.map(|length| (f32::from(length) as i32).max(1));
         (size, size)
+    }
+}
+
+/// The surface size whose window geometry, after [`inset_by_tiling`], is `content`.
+fn surface_size_for_content(content: Size<Pixels>, inset: Pixels, tiling: Tiling) -> Size<Pixels> {
+    compute_outer_size(inset, Some(content), tiling).unwrap_or(content)
+}
+
+#[cfg(test)]
+mod set_bounds_tests {
+    use super::*;
+
+    #[test]
+    fn set_bounds_keeps_the_content_a_window_opened_with() {
+        let content = size(px(900.), px(580.));
+        for tiling in [
+            Tiling::default(),
+            Tiling {
+                left: true,
+                top: true,
+                ..Tiling::default()
+            },
+        ] {
+            let surface = surface_size_for_content(content, px(24.), tiling);
+            let geometry = inset_by_tiling(
+                Bounds {
+                    origin: Point::default(),
+                    size: surface,
+                },
+                px(24.),
+                tiling,
+            );
+            assert_eq!(geometry.size, content);
+        }
+        assert_eq!(
+            surface_size_for_content(content, px(24.), Tiling::default()),
+            size(px(948.), px(628.))
+        );
     }
 }
 
