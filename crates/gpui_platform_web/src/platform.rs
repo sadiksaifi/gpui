@@ -13,8 +13,8 @@ use gpui::{
     ClipboardString, CursorStyle, DummyKeyboardMapper, ForegroundExecutor, GestureTuning, Image,
     ImageFormat, Keymap, Menu, MenuItem, PathPromptOptions, Platform, PlatformDisplay,
     PlatformGestures, PlatformKeyboardLayout, PlatformKeyboardMapper, PlatformTextSystem,
-    PlatformWindow, ScrollPhysics, Task, ThermalState, WindowAppearance, WindowKind, WindowParams,
-    popup::PopupNotSupportedError,
+    PlatformWindow, ScrollPhysics, Task, ThermalState, WindowAppearance, WindowBackgroundSupport,
+    WindowKind, WindowParams, popup::PopupNotSupportedError,
 };
 use gpui_renderer_wgpu::{PreparedWebGraphics, WebBackendPreference, WgpuContext, wgpu};
 use std::{
@@ -443,6 +443,15 @@ impl Platform for WebPlatform {
                 self.window_lifecycle.set(WebWindowLifecycle::Unavailable);
                 Err(error)
             }
+        }
+    }
+
+    fn window_background_support(&self) -> WindowBackgroundSupport {
+        // WebWindow switches its canvas to a premultiplied alpha mode for see-through
+        // backgrounds, so the page shows through it. Browsers offer no backdrop blur for it.
+        WindowBackgroundSupport {
+            transparent: true,
+            blurred: false,
         }
     }
 
