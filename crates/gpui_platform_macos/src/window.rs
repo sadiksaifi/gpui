@@ -9,11 +9,11 @@ use block2::RcBlock;
 use dispatch2::DispatchQueue;
 use gpui::{
     AnyWindowHandle, BackgroundExecutor, Bounds, Capslock, CursorStyle, ExternalDragPayload,
-    ExternalPaths, FileDropEvent, ForegroundExecutor, FrameRequestSource, KeyDownEvent,
-    KeybindingKeystroke, Keystroke, Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, PlatformAtlas, PlatformDisplay, PlatformFrameSignal,
-    PlatformInput, PlatformInputHandler, PlatformWindow, Point, PromptButton, PromptLevel,
-    RequestFrameOptions, SharedString, Size, SystemWindowTab, WindowAppearance,
+    ExternalPaths, FileDragIcon, FileDropEvent, ForegroundExecutor, FrameRequestSource,
+    KeyDownEvent, KeybindingKeystroke, Keystroke, Modifiers, ModifiersChangedEvent, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformAtlas, PlatformDisplay,
+    PlatformFrameSignal, PlatformInput, PlatformInputHandler, PlatformWindow, Point, PromptButton,
+    PromptLevel, RequestFrameOptions, SharedString, Size, SystemWindowTab, WindowAppearance,
     WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowKind, WindowParams,
     WindowVisibility, point, px, size,
 };
@@ -2539,9 +2539,13 @@ impl PlatformWindow for MacWindow {
             // AppKit keeps this frame's distance from the event's location as the drag image's
             // offset from the cursor, so it has to stay anchored on `event`.
             let location: NSPoint = msg_send![event, locationInWindow];
+            let icon_size = match paths.icon() {
+                FileDragIcon::FileType => 32.,
+                FileDragIcon::File { size } => f64::from(size.as_f32()),
+            };
             let frame = NSRect::new(
-                NSPoint::new(location.x - 16., location.y - 16.),
-                NSSize::new(32., 32.),
+                NSPoint::new(location.x - icon_size / 2., location.y - icon_size / 2.),
+                NSSize::new(icon_size, icon_size),
             );
 
             for (path, is_directory) in paths.entries() {
@@ -2565,33 +2569,60 @@ impl PlatformWindow for MacWindow {
                 );
 
                 // Resolve drag images lazily via `imageComponentsProvider` (Apple's
-                // recommendation for large item counts), and by file *type* rather than
-                // `iconForFile:`, which can synchronously hit LaunchServices, network
-                // mounts, or iCloud for every selected path and beachball drag startup.
+                // recommendation for large item counts). `FileDragIcon::FileType` resolves by
+                // file *type* rather than `iconForFile:`, which can synchronously hit
+                // LaunchServices, network mounts, or iCloud for every selected path and
+                // beachball drag startup.
                 let is_directory = *is_directory;
-                let extension = path
-                    .extension()
-                    .and_then(|extension| extension.to_str())
-                    .map(String::from);
+                let icon_source = match paths.icon() {
+                    FileDragIcon::FileType => DragIconSource::FileType {
+                        is_directory,
+                        extension: path
+                            .extension()
+                            .and_then(|extension| extension.to_str())
+                            .map(String::from),
+                    },
+                    FileDragIcon::File { .. } => match url.path() {
+                        Some(path) => DragIconSource::File(path),
+                        None => DragIconSource::FileType {
+                            is_directory,
+                            extension: None,
+                        },
+                    },
+                };
                 let provider = RcBlock::new(move || {
                     let component = NSDraggingImageComponent::draggingImageComponentWithKey(
                         NSDraggingImageComponentIconKey,
                     );
                     let workspace = NSWorkspace::sharedWorkspace();
-                    let content_type = if is_directory {
-                        UTTypeFolder.retain()
-                    } else {
-                        extension
-                            .as_ref()
-                            .and_then(|extension| {
-                                UTType::typeWithFilenameExtension(&NSString::from_str(extension))
-                            })
-                            .unwrap_or_else(|| UTTypeData.retain())
+                    let icon = match &icon_source {
+                        DragIconSource::FileType {
+                            is_directory,
+                            extension,
+                        } => {
+                            let content_type = if *is_directory {
+                                UTTypeFolder.retain()
+                            } else {
+                                extension
+                                    .as_ref()
+                                    .and_then(|extension| {
+                                        UTType::typeWithFilenameExtension(&NSString::from_str(
+                                            extension,
+                                        ))
+                                    })
+                                    .unwrap_or_else(|| UTTypeData.retain())
+                            };
+                            workspace.iconForContentType(&content_type)
+                        }
+                        DragIconSource::File(path) => workspace.iconForFile(path),
                     };
-                    let icon = workspace.iconForContentType(&content_type);
+                    icon.setSize(NSSize::new(icon_size, icon_size));
                     component.setContents(Some(&icon));
                     // Component frames are relative to the item's dragging frame.
-                    component.setFrame(NSRect::new(NSPoint::new(0., 0.), NSSize::new(32., 32.)));
+                    component.setFrame(NSRect::new(
+                        NSPoint::new(0., 0.),
+                        NSSize::new(icon_size, icon_size),
+                    ));
                     let components = NSArray::from_slice(&[&*component]);
                     NonNull::new_unchecked(Retained::autorelease_return(components))
                 });
@@ -4418,6 +4449,17 @@ where
 /// top-left corner of that display.
 ///
 /// Falls back to the main screen when the display has no matching screen.
+/// Where a native file drag item's image comes from.
+enum DragIconSource {
+    /// The path's file type, resolved without touching the file.
+    FileType {
+        is_directory: bool,
+        extension: Option<String>,
+    },
+    /// The file's own path.
+    File(Retained<NSString>),
+}
+
 fn display_window_rect(
     marker: MainThreadMarker,
     display_id: Option<gpui::DisplayId>,
