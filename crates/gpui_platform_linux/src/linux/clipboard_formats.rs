@@ -13,6 +13,9 @@ use std::{
 use gpui::{ClipboardEntry, ClipboardItem, ClipboardString, ExternalPaths};
 use smallvec::SmallVec;
 
+/// HTML alternate for rich text consumers.
+pub(crate) const HTML_MIME_TYPE: &str = "text/html";
+
 /// The freedesktop.org file list format.
 pub(crate) const URI_LIST_MIME_TYPE: &str = "text/uri-list";
 /// The GNOME file list format, read by Nautilus and other GTK file managers on paste.
@@ -178,6 +181,7 @@ fn paths_text(paths: &[PathBuf]) -> String {
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct ClipboardOffer {
     text: Option<String>,
+    html: Option<String>,
     uri_list: Option<String>,
     gnome_copied_files: Option<String>,
 }
@@ -185,10 +189,15 @@ pub(crate) struct ClipboardOffer {
 impl ClipboardOffer {
     pub(crate) fn new(item: &ClipboardItem) -> Self {
         let mut text = String::new();
+        // An explicit string is text even when it is empty.
+        let mut has_text = false;
         let mut paths = Vec::new();
         for entry in item.entries() {
             match entry {
-                ClipboardEntry::String(string) => text.push_str(string.text()),
+                ClipboardEntry::String(string) => {
+                    has_text = true;
+                    text.push_str(string.text());
+                }
                 ClipboardEntry::ExternalPaths(external_paths) => {
                     paths.extend(external_paths.paths().iter().cloned())
                 }
@@ -204,7 +213,8 @@ impl ClipboardOffer {
         let gnome_copied_files = uri_list.is_some().then(|| gnome_copied_files(file_paths()));
 
         Self {
-            text: Some(text).filter(|text| !text.is_empty()),
+            text: (has_text || !text.is_empty()).then_some(text),
+            html: item.html().map(str::to_owned),
             uri_list,
             gnome_copied_files,
         }
@@ -213,6 +223,11 @@ impl ClipboardOffer {
     /// The plain text representation.
     pub(crate) fn text(&self) -> Option<&str> {
         self.text.as_deref()
+    }
+
+    /// HTML for rich-text consumers, independent of plain-text paste.
+    pub(crate) fn html(&self) -> Option<&str> {
+        self.html.as_deref()
     }
 
     /// The `text/uri-list` representation, present when the item carries local paths.
@@ -233,6 +248,16 @@ mod tests {
 
     fn paths(paths: &[&str]) -> ExternalPaths {
         ExternalPaths(paths.iter().map(PathBuf::from).collect())
+    }
+
+    #[test]
+    fn explicit_empty_text_is_offered_as_text() {
+        let offer = ClipboardOffer::new(&ClipboardItem::new_string(String::new()));
+        assert_eq!(offer.text(), Some(""));
+        let offer = ClipboardOffer::new(&ClipboardItem {
+            entries: Vec::new(),
+        });
+        assert_eq!(offer.text(), None);
     }
 
     #[test]
@@ -369,6 +394,7 @@ mod tests {
             offer,
             ClipboardOffer {
                 text: Some("text".to_string()),
+                html: None,
                 uri_list: None,
                 gnome_copied_files: None,
             }

@@ -34,6 +34,7 @@ use parking_lot::{Condvar, Mutex, MutexGuard, RwLock};
 use x11rb::{
     COPY_DEPTH_FROM_PARENT, COPY_FROM_PARENT, NONE,
     connection::Connection,
+    errors::ConnectionError,
     protocol::{
         Event,
         xproto::{
@@ -51,8 +52,8 @@ use gpui_util::collections::FxHashMap;
 use strum::IntoEnumIterator;
 
 use crate::linux::clipboard_formats::{
-    ClipboardOffer, GNOME_COPIED_FILES_MIME_TYPE, URI_LIST_MIME_TYPE, file_list_item,
-    parse_gnome_copied_files, parse_uri_list,
+    ClipboardOffer, GNOME_COPIED_FILES_MIME_TYPE, HTML_MIME_TYPE, URI_LIST_MIME_TYPE,
+    file_list_item, parse_gnome_copied_files, parse_uri_list,
 };
 
 type Result<T, E = Error> = std::result::Result<T, E>;
@@ -82,7 +83,7 @@ x11rb::atom_manager! {
         TEXT,
         TEXT_MIME_UNKNOWN: b"text/plain",
 
-        // HTML: b"text/html",
+        HTML: HTML_MIME_TYPE.as_bytes(),
         URI_LIST: URI_LIST_MIME_TYPE.as_bytes(),
         GNOME_COPIED_FILES: GNOME_COPIED_FILES_MIME_TYPE.as_bytes(),
 
@@ -731,20 +732,22 @@ impl Inner {
             };
             if let Some(data_list) = &*data {
                 success = match data_list.iter().find(|d| d.format == data_format) {
-                    Some(data) => {
-                        self.server
-                            .conn
-                            .change_property8(
-                                PropMode::REPLACE,
-                                event.requestor,
-                                event.property,
-                                event.target,
-                                &data.bytes,
-                            )
-                            .map_err(into_unknown)?;
-                        self.server.conn.flush().map_err(into_unknown)?;
-                        true
-                    }
+                    Some(data) => match self.server.conn.change_property8(
+                        PropMode::REPLACE,
+                        event.requestor,
+                        event.property,
+                        event.target,
+                        &data.bytes,
+                    ) {
+                        Ok(_) => {
+                            self.server.conn.flush().map_err(into_unknown)?;
+                            true
+                        }
+                        // A reply larger than one request would need an INCR transfer, which
+                        // this owner does not send. Refuse this conversion and keep serving.
+                        Err(ConnectionError::MaximumRequestLengthExceeded) => false,
+                        Err(error) => return Err(into_unknown(error)),
+                    },
                     None => false,
                 };
             } else {
@@ -1014,6 +1017,12 @@ impl Clipboard {
             data.push(ClipboardData {
                 bytes: gnome_copied_files.as_bytes().to_vec(),
                 format: atoms.GNOME_COPIED_FILES,
+            });
+        }
+        if let Some(html) = offer.html() {
+            data.push(ClipboardData {
+                bytes: html.as_bytes().to_vec(),
+                format: atoms.HTML,
             });
         }
         data.push(ClipboardData {
