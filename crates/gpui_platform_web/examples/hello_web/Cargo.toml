@@ -39,6 +39,10 @@ name = "queue-test"
 path = "queue_test.rs"
 
 [[bin]]
+name = "platform-test"
+path = "platform_test.rs"
+
+[[bin]]
 name = "dynamic-fonts"
 path = "dynamic_fonts.rs"
 
