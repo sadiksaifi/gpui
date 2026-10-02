@@ -1106,40 +1106,7 @@ impl MacWindow {
                 }
             };
 
-            // `None` without any screens, e.g. without a window server connection.
-            let display = display_id
-                .and_then(MacDisplay::find_by_id)
-                .or_else(MacDisplay::primary);
-
-            let mut target_screen = None;
-            let screens = NSScreen::screens(marker);
-            for screen in screens.iter() {
-                if display.is_some()
-                    && display_id_for_screen(Retained::as_ptr(&screen).cast_mut().cast())
-                        == display.as_ref().map(|display| display.0)
-                {
-                    target_screen = Some(screen);
-                }
-            }
-            let target_screen = target_screen.or_else(|| NSScreen::mainScreen(marker));
-            let screen_frame = target_screen
-                .as_ref()
-                .map_or_default(|screen| screen.frame());
-            let display_height = display.as_ref().map_or_else(
-                || px(screen_frame.size.height as f32),
-                |display| display.bounds().size.height,
-            );
-
-            let window_rect = NSRect::new(
-                NSPoint::new(
-                    screen_frame.origin.x + bounds.origin.x.as_f32() as f64,
-                    screen_frame.origin.y + (display_height - bounds.origin.y).as_f32() as f64,
-                ),
-                NSSize::new(
-                    bounds.size.width.as_f32() as f64,
-                    bounds.size.height.as_f32() as f64,
-                ),
-            );
+            let (target_screen, window_rect) = display_window_rect(marker, display_id, bounds);
 
             let native_window: *mut AnyObject = msg_send![
                 native_window,
@@ -1610,6 +1577,28 @@ impl PlatformWindow for MacWindow {
                         width: size.width.as_f32() as f64,
                         height: size.height.as_f32() as f64,
                     }];
+                })
+            })
+            .detach();
+    }
+
+    fn set_bounds(&mut self, bounds: Bounds<Pixels>, display_id: Option<gpui::DisplayId>) {
+        let this = self.0.lock();
+        let window = this.native_window;
+        let closed = this.closed.clone();
+        let marker = self.1;
+        this.foreground_executor
+            .spawn(async move {
+                if_window_not_closed(closed, || unsafe {
+                    let (_, top_left_rect) = display_window_rect(marker, display_id, bounds);
+                    let frame = NSRect::new(
+                        NSPoint::new(
+                            top_left_rect.origin.x,
+                            top_left_rect.origin.y - top_left_rect.size.height,
+                        ),
+                        top_left_rect.size,
+                    );
+                    let _: () = msg_send![window, setFrame: frame, display: Bool::YES];
                 })
             })
             .detach();
@@ -4422,6 +4411,53 @@ where
     } else {
         None
     }
+}
+
+/// Returns the screen showing the display named by `display_id`, or the primary display, and a
+/// Cocoa rect whose origin is the top-left corner of `bounds`, which are relative to the
+/// top-left corner of that display.
+///
+/// Falls back to the main screen when the display has no matching screen.
+fn display_window_rect(
+    marker: MainThreadMarker,
+    display_id: Option<gpui::DisplayId>,
+    bounds: Bounds<Pixels>,
+) -> (Option<Retained<NSScreen>>, NSRect) {
+    // `None` without any screens, e.g. without a window server connection.
+    let display = display_id
+        .and_then(MacDisplay::find_by_id)
+        .or_else(MacDisplay::primary);
+
+    let mut target_screen = None;
+    let screens = NSScreen::screens(marker);
+    for screen in screens.iter() {
+        if display.is_some()
+            && display_id_for_screen(Retained::as_ptr(&screen).cast_mut().cast())
+                == display.as_ref().map(|display| display.0)
+        {
+            target_screen = Some(screen);
+        }
+    }
+    let target_screen = target_screen.or_else(|| NSScreen::mainScreen(marker));
+    let screen_frame = target_screen
+        .as_ref()
+        .map_or_default(|screen| screen.frame());
+    let display_height = display.as_ref().map_or_else(
+        || px(screen_frame.size.height as f32),
+        |display| display.bounds().size.height,
+    );
+
+    let window_rect = NSRect::new(
+        NSPoint::new(
+            screen_frame.origin.x + bounds.origin.x.as_f32() as f64,
+            screen_frame.origin.y + (display_height - bounds.origin.y).as_f32() as f64,
+        ),
+        NSSize::new(
+            bounds.size.width.as_f32() as f64,
+            bounds.size.height.as_f32() as f64,
+        ),
+    );
+    (target_screen, window_rect)
 }
 
 fn display_id_for_screen(screen: *mut AnyObject) -> Option<CGDirectDisplayID> {

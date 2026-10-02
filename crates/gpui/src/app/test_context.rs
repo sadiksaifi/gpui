@@ -612,6 +612,14 @@ impl TestAppContext {
         self.test_window(window_handle).requests()
     }
 
+    /// Returns every bounds and display the window was asked to use, oldest first.
+    pub fn window_bounds_requests(
+        &self,
+        window_handle: AnyWindowHandle,
+    ) -> Vec<(Bounds<Pixels>, Option<DisplayId>)> {
+        self.test_window(window_handle).bounds_requests()
+    }
+
     /// Returns true if there's an alert dialog open.
     pub fn expect_restart(&self) -> oneshot::Receiver<(Option<PathBuf>, Vec<std::ffi::OsString>)> {
         let (tx, rx) = futures::channel::oneshot::channel();
