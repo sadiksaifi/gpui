@@ -1602,6 +1602,7 @@ pub struct Window {
     pub(crate) button_layout_observers: SingleSubscriberSet<AnyObserver>,
     active: Rc<Cell<bool>>,
     visibility: WindowVisibility,
+    live_resize_observers: SingleSubscriberSet<Box<dyn FnMut(bool, &mut Window, &mut App) -> bool>>,
     pub(crate) visibility_observers:
         SingleSubscriberSet<Box<dyn FnMut(WindowVisibility, &mut Window, &mut App) -> bool>>,
     hovered: Rc<Cell<bool>>,
@@ -2584,6 +2585,20 @@ impl Window {
                     .log_err();
             }
         }));
+        platform_window.on_live_resize_change(Box::new({
+            let mut cx = cx.to_async();
+            move |resizing| {
+                handle
+                    .update(&mut cx, |_, window, cx| {
+                        window
+                            .live_resize_observers
+                            .clone()
+                            .retain(|callback| callback(resizing, window, cx));
+                        window.refresh();
+                    })
+                    .log_err();
+            }
+        }));
         platform_window.on_visibility_change(Box::new({
             let mut cx = cx.to_async();
             move |_| {
@@ -2823,6 +2838,7 @@ impl Window {
             button_layout_observers: SingleSubscriberSet::new(),
             active,
             visibility,
+            live_resize_observers: SingleSubscriberSet::new(),
             visibility_observers: SingleSubscriberSet::new(),
             hovered,
             needs_present,
@@ -3000,6 +3016,23 @@ impl Window {
     /// [`WindowVisibility`]).
     pub fn visibility(&self) -> WindowVisibility {
         self.visibility
+    }
+
+    /// Whether the native window system is currently interactively resizing this window.
+    pub fn is_live_resizing(&self) -> bool {
+        self.platform_window.is_live_resizing()
+    }
+
+    /// Observes native interactive-resize transitions.
+    pub fn observe_live_resize(
+        &self,
+        mut callback: impl FnMut(bool, &mut Window, &mut App) + 'static,
+    ) -> Subscription {
+        self.live_resize_observers
+            .insert(Box::new(move |resizing, window, cx| {
+                callback(resizing, window, cx);
+                true
+            }))
     }
 
     /// Whether frames drawn for this window will be shown.
