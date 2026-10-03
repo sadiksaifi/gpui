@@ -1335,6 +1335,12 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
         None
     }
     fn on_active_status_change(&self, callback: Box<dyn FnMut(bool)>);
+    /// Whether the native window system is currently interactively resizing this window.
+    fn is_live_resizing(&self) -> bool {
+        false
+    }
+    /// Registers native interactive-resize transitions. Unsupported platforms never invoke it.
+    fn on_live_resize_change(&self, _callback: Box<dyn FnMut(bool)>) {}
     /// Registers the callback invoked when [`Self::visibility`] changes. Only
     /// transitions are reported; the callback runs on the main thread outside
     /// of any window update.
