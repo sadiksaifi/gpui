@@ -1429,6 +1429,16 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     fn set_native_titlebar_visibility(&self, _visible: bool) {}
     fn show_character_palette(&self) {}
     fn titlebar_double_click(&self, _is_resizable: bool, _is_minimizable: bool) {}
+
+    /// Performs a configured Linux titlebar click action. Other platforms leave it unhandled.
+    fn titlebar_click(
+        &self,
+        _button: crate::MouseButton,
+        _position: Point<Pixels>,
+        _is_resizable: bool,
+        _is_minimizable: bool,
+    ) {
+    }
     fn on_move_tab_to_new_window(&self, _callback: Box<dyn FnMut()>) {}
     fn on_merge_all_windows(&self, _callback: Box<dyn FnMut()>) {}
     fn on_select_previous_tab(&self, _callback: Box<dyn FnMut()>) {}
