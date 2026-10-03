@@ -1177,9 +1177,13 @@ impl WaylandConnection {
                     }
                     XDPEvent::ButtonLayout(layout_str) => {
                         if let Some(client) = client.0.upgrade() {
-                            let layout = WindowButtonLayout::parse(&layout_str)
-                                .log_err()
-                                .unwrap_or_else(WindowButtonLayout::linux_default);
+                            let layout = match WindowButtonLayout::parse(&layout_str) {
+                                Ok(layout) => layout,
+                                Err(_) => {
+                                    log::warn!("Invalid desktop button layout");
+                                    return;
+                                }
+                            };
                             let mut client = client.borrow_mut();
                             client.common.borrow_mut().button_layout = layout;
 
@@ -1188,13 +1192,16 @@ impl WaylandConnection {
                             }
                         }
                     }
-                    XDPEvent::TitlebarDoubleClickAction(action) => {
+                    XDPEvent::TitlebarClickAction(button, action) => {
                         if let Some(client) = client.0.upgrade() {
-                            client
-                                .borrow()
-                                .common
-                                .borrow_mut()
-                                .titlebar_double_click_action = action;
+                            let client = client.borrow();
+                            let mut common = client.common.borrow_mut();
+                            match button {
+                                MouseButton::Left => common.titlebar_double_click_action = action,
+                                MouseButton::Middle => common.titlebar_middle_click_action = action,
+                                MouseButton::Right => common.titlebar_right_click_action = action,
+                                _ => {}
+                            }
                         }
                     }
                     XDPEvent::CursorTheme(theme) => {

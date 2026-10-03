@@ -4,6 +4,8 @@ mod clipboard_formats;
 mod clipboard_transfer;
 #[cfg(any(feature = "wayland", feature = "x11"))]
 mod compose;
+#[cfg(any(feature = "wayland", feature = "x11"))]
+mod desktop_window_settings;
 mod dispatcher;
 mod display_connection;
 mod headless;
@@ -65,4 +67,20 @@ pub fn current_platform(headless: bool) -> Rc<dyn gpui::Platform> {
 /// display server. Set another initial mode with [`gpui::Application::with_windowing`].
 pub fn linux_platform(allowed_modes: WindowingModes) -> Rc<dyn gpui::Platform> {
     Rc::new(LinuxPlatform::new(allowed_modes))
+}
+
+/// The desktop fallback is available even when the settings portal has no provider.
+pub(crate) fn desktop_button_layout() -> gpui::WindowButtonLayout {
+    let desktops = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
+    if desktops
+        .split(':')
+        .any(|desktop| desktop.eq_ignore_ascii_case("GNOME"))
+    {
+        gpui::WindowButtonLayout {
+            left: [None; 3],
+            right: [Some(gpui::WindowButton::Close), None, None],
+        }
+    } else {
+        gpui::WindowButtonLayout::linux_default()
+    }
 }

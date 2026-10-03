@@ -8,7 +8,7 @@ use calloop::{EventSource, Poll, PostAction, Readiness, Token, TokenFactory};
 use futures::StreamExt;
 use futures::future::BoxFuture;
 
-use gpui::{BackgroundExecutor, Task, WindowAppearance};
+use gpui::{BackgroundExecutor, MouseButton, Task, WindowAppearance};
 
 use crate::linux::TitlebarDoubleClickAction;
 
@@ -19,7 +19,7 @@ pub(super) enum Event {
     #[cfg_attr(feature = "x11", allow(dead_code))]
     CursorSize(u32),
     ButtonLayout(String),
-    TitlebarDoubleClickAction(TitlebarDoubleClickAction),
+    TitlebarClickAction(MouseButton, TitlebarDoubleClickAction),
     #[cfg_attr(feature = "x11", allow(dead_code))]
     TextScaleFactor(f32),
 }
@@ -31,11 +31,32 @@ pub(super) enum Event {
 pub(super) struct XDPEventSource {
     channel: Channel<Event>,
     _listener: Task<()>,
+    /// Follows kwinrc on KDE, whose window settings the portal does not expose.
+    _kde_listener: Option<Task<()>>,
 }
 
 impl XDPEventSource {
     pub(super) fn new(executor: &BackgroundExecutor) -> Self {
         let (sender, channel) = calloop::channel::channel();
+        let kde_listener = super::desktop_window_settings::is_kde().then(|| {
+            let sender = sender.clone();
+            let timer = executor.clone();
+            executor.spawn(async move {
+                let mut previous = None;
+                loop {
+                    let settings = super::desktop_window_settings::read();
+                    if previous.as_ref() != Some(&settings) {
+                        for event in settings.events() {
+                            if sender.send(event).is_err() {
+                                return;
+                            }
+                        }
+                        previous = Some(settings);
+                    }
+                    timer.timer(std::time::Duration::from_secs(1)).await;
+                }
+            })
+        });
         let listener = executor.spawn(async move {
             if let Err(error) = listen(sender).await {
                 log::debug!("stopped listening to desktop portal settings: {error:#}");
@@ -44,6 +65,7 @@ impl XDPEventSource {
         Self {
             channel,
             _listener: listener,
+            _kde_listener: kde_listener,
         }
     }
 }
@@ -71,23 +93,14 @@ async fn listen(sender: Sender<Event>) -> anyhow::Result<()> {
         sender.send(Event::CursorSize(initial_size as u32))?;
     }
 
-    if let Ok(initial_layout) = settings
-        .read::<String>("org.gnome.desktop.wm.preferences", "button-layout")
-        .await
+    // KDE's window settings come from kwinrc instead; see `XDPEventSource::new`.
+    let is_kde = super::desktop_window_settings::is_kde();
+    if !is_kde
+        && let Ok(initial_layout) = settings
+            .read::<String>("org.gnome.desktop.wm.preferences", "button-layout")
+            .await
     {
         sender.send(Event::ButtonLayout(initial_layout))?;
-    }
-
-    if let Ok(initial_action) = settings
-        .read::<String>(
-            "org.gnome.desktop.wm.preferences",
-            "action-double-click-titlebar",
-        )
-        .await
-    {
-        sender.send(Event::TitlebarDoubleClickAction(
-            TitlebarDoubleClickAction::parse(&initial_action),
-        ))?;
     }
 
     if let Ok(initial_scale) = settings
@@ -129,9 +142,10 @@ async fn listen(sender: Sender<Event>) -> anyhow::Result<()> {
         }));
     }
 
-    if let Ok(mut button_layout_changed) = settings
-        .receive_setting_changed_with_args("org.gnome.desktop.wm.preferences", "button-layout")
-        .await
+    if !is_kde
+        && let Ok(mut button_layout_changed) = settings
+            .receive_setting_changed_with_args("org.gnome.desktop.wm.preferences", "button-layout")
+            .await
     {
         let sender = sender.clone();
         listeners.push(Box::pin(async move {
@@ -142,22 +156,38 @@ async fn listen(sender: Sender<Event>) -> anyhow::Result<()> {
         }));
     }
 
-    if let Ok(mut titlebar_action_changed) = settings
-        .receive_setting_changed_with_args::<String>(
-            "org.gnome.desktop.wm.preferences",
-            "action-double-click-titlebar",
-        )
-        .await
-    {
-        let sender = sender.clone();
-        listeners.push(Box::pin(async move {
-            while let Some(action) = titlebar_action_changed.next().await {
-                sender.send(Event::TitlebarDoubleClickAction(
-                    TitlebarDoubleClickAction::parse(&action?),
-                ))?;
-            }
-            anyhow::Ok(())
-        }));
+    for (key, button) in [
+        ("action-double-click-titlebar", MouseButton::Left),
+        ("action-middle-click-titlebar", MouseButton::Middle),
+        ("action-right-click-titlebar", MouseButton::Right),
+    ] {
+        if is_kde {
+            break;
+        }
+        if let Ok(action) = settings
+            .read::<String>("org.gnome.desktop.wm.preferences", key)
+            .await
+        {
+            sender.send(Event::TitlebarClickAction(
+                button,
+                TitlebarDoubleClickAction::parse(&action),
+            ))?;
+        }
+        if let Ok(mut changed) = settings
+            .receive_setting_changed_with_args::<String>("org.gnome.desktop.wm.preferences", key)
+            .await
+        {
+            let sender = sender.clone();
+            listeners.push(Box::pin(async move {
+                while let Some(action) = changed.next().await {
+                    sender.send(Event::TitlebarClickAction(
+                        button,
+                        TitlebarDoubleClickAction::parse(&action?),
+                    ))?;
+                }
+                anyhow::Ok(())
+            }));
+        }
     }
 
     if let Ok(mut text_scale_changed) = settings
