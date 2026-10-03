@@ -1989,6 +1989,7 @@ impl Window {
             app_id,
             window_min_size,
             window_decorations,
+            client_inset,
             #[cfg_attr(
                 not(any(target_os = "linux", target_os = "freebsd")),
                 allow(unused_variables)
@@ -2037,6 +2038,8 @@ impl Window {
                 show,
                 display_id,
                 window_min_size,
+                window_decorations: window_decorations.unwrap_or(WindowDecorations::Server),
+                client_inset,
                 app_id: app_id.clone(),
                 icon,
                 #[cfg(target_os = "macos")]
@@ -3829,6 +3832,11 @@ impl Window {
     /// Sets the client-drawn corner radii so platform effects can match the window's shape.
     pub fn set_client_corner_radii(&mut self, radii: Corners<Pixels>) {
         self.platform_window.set_client_corner_radii(radii);
+    }
+
+    /// Whether the actual native decoration mode supports a transparent client frame.
+    pub fn supports_transparent_client_frame(&self) -> bool {
+        self.platform_window.supports_transparent_client_frame()
     }
 
     /// Returns the client_inset value by [`Self::set_client_inset`].

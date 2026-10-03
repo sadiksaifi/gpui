@@ -257,7 +257,7 @@ pub(crate) struct X11ClientState {
     pub(crate) xcb_connection: Rc<XCBConnection>,
     xkb_device_id: i32,
     compositor_present: bool,
-    client_side_decorations_supported: bool,
+    transparent_client_frame_supported: bool,
     pub(crate) x_root_index: usize,
     pub(crate) resource_database: Database,
     pub(crate) atoms: XcbAtoms,
@@ -477,7 +477,7 @@ impl X11Connection {
         let compositor_present = check_compositor_present(&xcb_connection, root);
         let gtk_frame_extents_supported =
             check_gtk_frame_extents_supported(&xcb_connection, &atoms, root);
-        let client_side_decorations_supported = compositor_present && gtk_frame_extents_supported;
+        let transparent_client_frame_supported = compositor_present;
         log::info!(
             "x11: compositor present: {}, gtk_frame_extents_supported: {}",
             compositor_present,
@@ -582,7 +582,7 @@ impl X11Connection {
                 xcb_connection,
                 xkb_device_id,
                 compositor_present,
-                client_side_decorations_supported,
+                transparent_client_frame_supported,
                 x_root_index,
                 resource_database,
                 atoms,
@@ -1779,7 +1779,7 @@ impl X11Client {
             .context("X11: Failed to generate window ID")?;
 
         let xcb_connection = state.xcb_connection.clone();
-        let client_side_decorations_supported = state.client_side_decorations_supported;
+        let transparent_client_frame_supported = state.transparent_client_frame_supported;
         let x_root_index = state.x_root_index;
         let atoms = state.atoms;
         let scale_factor = state.scale_factor;
@@ -1798,7 +1798,7 @@ impl X11Client {
             compositor_gpu,
             params,
             &xcb_connection,
-            client_side_decorations_supported,
+            transparent_client_frame_supported,
             x_root_index,
             x_window,
             &atoms,
@@ -2414,72 +2414,111 @@ fn detect_compositor_gpu(
 }
 
 fn check_compositor_present(xcb_connection: &XCBConnection, root: xproto::Window) -> bool {
-    // Method 1: Check for _NET_WM_CM_S{root}
-    let atom_name = format!("_NET_WM_CM_S{}", root);
-    let atom1 = get_reply(
-        || format!("Failed to intern {atom_name}"),
-        xcb_connection.intern_atom(false, atom_name.as_bytes()),
-    );
-    let method1 = match atom1.log_with_level(Level::Debug) {
-        Some(reply) if reply.atom != x11rb::NONE => {
-            let atom = reply.atom;
-            get_reply(
-                || format!("Failed to get {atom_name} owner"),
-                xcb_connection.get_selection_owner(atom),
-            )
-            .map(|reply| reply.owner != 0)
-            .log_with_level(Level::Debug)
-            .unwrap_or(false)
-        }
-        _ => false,
+    let Some(screen) = xcb_connection
+        .setup()
+        .roots
+        .iter()
+        .position(|screen| screen.root == root)
+    else {
+        return false;
     };
+    compositing_manager_present(xcb_connection, screen)
+}
 
-    // Method 2: Check for _NET_WM_CM_OWNER
-    let atom_name = "_NET_WM_CM_OWNER";
-    let atom2 = get_reply(
+/// Whether a compositing manager composites `screen`. Under EWMH, a compositing manager owns
+/// the `_NET_WM_CM_S{screen}` selection for each screen it composites. A window manager sets
+/// `_NET_SUPPORTING_WM_CHECK` whether or not it composites, and without compositing the X
+/// server draws transparent pixels as black.
+fn compositing_manager_present(connection: &impl Connection, screen: usize) -> bool {
+    let atom_name = format!("_NET_WM_CM_S{screen}");
+    let owner = get_reply(
         || format!("Failed to intern {atom_name}"),
-        xcb_connection.intern_atom(false, atom_name.as_bytes()),
-    );
-    let method2 = match atom2.log_with_level(Level::Debug) {
-        Some(reply) if reply.atom != x11rb::NONE => {
-            let atom = reply.atom;
-            get_reply(
-                || format!("Failed to get {atom_name}"),
-                xcb_connection.get_property(false, root, atom, xproto::AtomEnum::WINDOW, 0, 1),
+        connection.intern_atom(false, atom_name.as_bytes()),
+    )
+    .and_then(|reply| {
+        get_reply(
+            || format!("Failed to get {atom_name} owner"),
+            connection.get_selection_owner(reply.atom),
+        )
+    })
+    .log_with_level(Level::Debug);
+    let present = owner.is_some_and(|reply| reply.owner != x11rb::NONE);
+    log::debug!("Compositor detection: {atom_name} owned={present}");
+    present
+}
+
+#[cfg(test)]
+mod compositor_tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires GPUI_TEST_X11_DISPLAY with a private X11 server"]
+    fn only_a_compositing_manager_supports_transparent_windows() {
+        let display = std::env::var("GPUI_TEST_X11_DISPLAY").expect("supply a private X11 display");
+        assert_ne!(display, ":0", "the desktop display is not a test display");
+        let (connection, screen) =
+            x11rb::rust_connection::RustConnection::connect(Some(&display)).unwrap();
+        let root = connection.setup().roots[screen].root;
+        let window = connection.generate_id().unwrap();
+        connection
+            .create_window(
+                x11rb::COPY_DEPTH_FROM_PARENT,
+                window,
+                root,
+                0,
+                0,
+                1,
+                1,
+                0,
+                xproto::WindowClass::INPUT_ONLY,
+                x11rb::COPY_FROM_PARENT,
+                &xproto::CreateWindowAux::new(),
             )
-            .map(|reply| reply.value_len > 0)
-            .unwrap_or(false)
-        }
-        _ => return false,
-    };
+            .unwrap()
+            .check()
+            .unwrap();
+        assert!(!compositing_manager_present(&connection, screen));
 
-    // Method 3: Check for _NET_SUPPORTING_WM_CHECK
-    let atom_name = "_NET_SUPPORTING_WM_CHECK";
-    let atom3 = get_reply(
-        || format!("Failed to intern {atom_name}"),
-        xcb_connection.intern_atom(false, atom_name.as_bytes()),
-    );
-    let method3 = match atom3.log_with_level(Level::Debug) {
-        Some(reply) if reply.atom != x11rb::NONE => {
-            let atom = reply.atom;
-            get_reply(
-                || format!("Failed to get {atom_name}"),
-                xcb_connection.get_property(false, root, atom, xproto::AtomEnum::WINDOW, 0, 1),
+        // A window manager that does not composite still announces itself.
+        let supporting_wm_check = connection
+            .intern_atom(false, b"_NET_SUPPORTING_WM_CHECK")
+            .unwrap()
+            .reply()
+            .unwrap()
+            .atom;
+        connection
+            .change_property32(
+                xproto::PropMode::REPLACE,
+                root,
+                supporting_wm_check,
+                xproto::AtomEnum::WINDOW,
+                &[window],
             )
-            .map(|reply| reply.value_len > 0)
-            .unwrap_or(false)
-        }
-        _ => return false,
-    };
+            .unwrap()
+            .check()
+            .unwrap();
+        assert!(!compositing_manager_present(&connection, screen));
 
-    log::debug!(
-        "Compositor detection: _NET_WM_CM_S?={}, _NET_WM_CM_OWNER={}, _NET_SUPPORTING_WM_CHECK={}",
-        method1,
-        method2,
-        method3
-    );
+        let selection = connection
+            .intern_atom(false, format!("_NET_WM_CM_S{screen}").as_bytes())
+            .unwrap()
+            .reply()
+            .unwrap()
+            .atom;
+        connection
+            .set_selection_owner(window, selection, x11rb::CURRENT_TIME)
+            .unwrap()
+            .check()
+            .unwrap();
+        assert!(compositing_manager_present(&connection, screen));
 
-    method1 || method2 || method3
+        connection
+            .delete_property(root, supporting_wm_check)
+            .unwrap()
+            .check()
+            .unwrap();
+        connection.destroy_window(window).unwrap().check().unwrap();
+    }
 }
 
 fn check_gtk_frame_extents_supported(
