@@ -16,6 +16,8 @@ mod text_system;
 mod titlebar_action;
 #[cfg(feature = "wayland")]
 mod wayland;
+#[cfg(any(feature = "wayland", feature = "x11"))]
+mod window_frame;
 #[cfg(feature = "x11")]
 mod x11;
 
