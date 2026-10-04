@@ -1179,6 +1179,26 @@ impl Platform for LinuxPlatform {
         Task::ready(Err(anyhow!("register_url_scheme unimplemented")))
     }
 
+    fn read_selection_text(
+        &self,
+        selection: gpui::ClipboardSelection,
+        max_bytes: usize,
+    ) -> Option<String> {
+        self.connection
+            .borrow()
+            .read_selection_text(selection, max_bytes)
+    }
+
+    fn try_write_selection(
+        &self,
+        selection: gpui::ClipboardSelection,
+        item: ClipboardItem,
+    ) -> Result<(), gpui::ClipboardWriteError> {
+        self.connection
+            .borrow()
+            .try_write_selection(selection, item)
+    }
+
     fn write_to_primary(&self, item: ClipboardItem) {
         self.connection.borrow().write_to_primary(item)
     }
