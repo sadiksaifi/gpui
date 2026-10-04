@@ -111,7 +111,7 @@ use smallvec::SmallVec;
 use std::hash::{Hash, Hasher};
 use std::sync::{
     Arc,
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicU64, Ordering},
 };
 
 /// The fixed AccessKit node ID used for the root of every window's a11y tree.
@@ -120,6 +120,38 @@ pub(crate) const ROOT_NODE_ID: NodeId = NodeId(0);
 /// A listener for an accessibility action on a specific node.
 pub(crate) type A11yActionListener =
     Box<dyn FnMut(Option<&accesskit::ActionData>, &mut Window, &mut App) + 'static>;
+
+/// Whether assistive technology uses a window, shared with the platform
+/// adapter's callbacks.
+///
+/// Each activation makes the adapter replace its tree with the initial root, so
+/// children retained from an earlier tree would reference nodes the adapter no
+/// longer has. Counting activations lets the window publish a full tree after
+/// each one.
+#[derive(Default)]
+pub(crate) struct A11yActivation {
+    active: AtomicBool,
+    generation: AtomicU64,
+}
+
+impl A11yActivation {
+    /// Records that the adapter activated and replaced its tree.
+    pub(crate) fn activate(&self) {
+        self.generation.fetch_add(1, Ordering::SeqCst);
+        self.active.store(true, Ordering::SeqCst);
+    }
+
+    pub(crate) fn deactivate(&self) {
+        self.active.store(false, Ordering::SeqCst);
+    }
+
+    /// Whether the adapter is active, and its activation count. An active result
+    /// always carries the count of the activation that made it active.
+    fn load(&self) -> (bool, u64) {
+        let active = self.active.load(Ordering::SeqCst);
+        (active, self.generation.load(Ordering::SeqCst))
+    }
+}
 
 /// Per-window accessibility state.
 ///
@@ -134,10 +166,15 @@ pub(crate) struct A11y {
     ///
     /// Updated by AccessKit using callbacks provided to the adapter. Can change
     /// halfway through a frame.
-    active_flag: Arc<AtomicBool>,
+    activation: Arc<A11yActivation>,
+    /// The activation whose adapter tree the retained children describe.
+    tree_generation: u64,
+    /// Whether the last [`Self::sync_active_flag`] found that the adapter had
+    /// replaced its tree since the sync before it.
+    tree_replaced: bool,
     /// Whether a11y features are active for *this specific frame*.
     ///
-    /// At the start of each frame, we load [`Self::active_flag`] (using
+    /// At the start of each frame, we load [`Self::activation`] (using
     /// [`Self::sync_active_flag`]) and use this to determine whether we
     /// should construct a [`TreeUpdate`] for this frame. It's important that
     /// this value is stable within a frame, because the builder API exposed by
@@ -167,13 +204,15 @@ pub(crate) struct A11y {
 
 impl A11y {
     pub(crate) fn new(
-        active_flag: Arc<AtomicBool>,
+        activation: Arc<A11yActivation>,
         force_disabled: bool,
         window_title: Option<SharedString>,
     ) -> Self {
         Self {
             force_disabled,
-            active_flag,
+            activation,
+            tree_generation: 0,
+            tree_replaced: false,
             active_this_frame: false,
             nodes: A11yNodeBuilder::new(),
             focus_ids: FxHashMap::default(),
@@ -209,10 +248,31 @@ impl A11y {
 
     /// Ensures that [`Self::is_active`] returns up to date information.
     ///
-    /// See the docs for [`Self::active_flag`] and [`Self::active_this_frame`]
+    /// See the docs for [`Self::activation`] and [`Self::active_this_frame`]
     /// for more commentary.
     pub(crate) fn sync_active_flag(&mut self) {
-        self.active_this_frame = self.is_enabled() && self.active_flag.load(Ordering::SeqCst);
+        let (active, generation) = self.activation.load();
+        let active = self.is_enabled() && active;
+        self.tree_replaced = generation != self.tree_generation;
+        self.tree_generation = generation;
+        if !active || self.tree_replaced {
+            self.nodes.previous_groups.clear();
+            self.nodes.groups.clear();
+        }
+        self.active_this_frame = active;
+    }
+
+    /// Syncs the active flag at the end of a frame, and returns whether the
+    /// frame's tree update can be sent to the adapter.
+    ///
+    /// An update is sent only when accessibility was active for the whole frame
+    /// and the adapter kept its tree, since the update may omit retained
+    /// children that a replaced tree lacks. The activation that replaced the
+    /// tree requests another frame, which publishes a full tree.
+    pub(crate) fn sync_active_flag_after_frame(&mut self) -> bool {
+        let active_start_of_frame = self.active_this_frame;
+        self.sync_active_flag();
+        active_start_of_frame && self.active_this_frame && !self.tree_replaced
     }
 
     pub(crate) fn is_enabled(&self) -> bool {
@@ -346,6 +406,7 @@ impl<'a> A11ySubtreeBuilder<'a> {
     /// Returns `false` if a node with this id is already present in the tree,
     /// in which case the node is discarded.
     pub fn push_child(&mut self, id: NodeId, node: accesskit::Node) -> bool {
+        self.nodes.synthetic_parents.insert(self.parent_id);
         let pushed = self.nodes.push_leaf(id, node);
         #[cfg(debug_assertions)]
         if pushed {
@@ -362,6 +423,36 @@ impl<'a> A11ySubtreeBuilder<'a> {
         pushed
     }
 
+    /// Retain this parent's previously published synthetic leaves as a group.
+    /// Returns false after retirement or when the parent has no retained group.
+    /// The caller must preserve child order on the parent and use `update_child`
+    /// for changed leaves. Rebuild with `push_child` when topology changes.
+    pub fn retain_children(&mut self) -> bool {
+        let Some(mut group) = self.nodes.previous_groups.remove(&self.parent_id) else {
+            return false;
+        };
+        group.reused = true;
+        self.nodes.groups.insert(self.parent_id, group);
+        true
+    }
+
+    /// Update a retained synthetic leaf without appending another child reference.
+    pub fn update_child(&mut self, id: NodeId, node: accesskit::Node) -> bool {
+        if !self
+            .nodes
+            .groups
+            .get(&self.parent_id)
+            .is_some_and(|group| group.ids.contains(&id))
+        {
+            return false;
+        }
+        if !self.nodes.can_push(id) {
+            return false;
+        }
+        self.nodes.all_nodes.push((id, node));
+        true
+    }
+
     /// A mutable reference to the parent node.
     pub fn parent_node(&mut self) -> &mut accesskit::Node {
         self.nodes
@@ -370,7 +461,16 @@ impl<'a> A11ySubtreeBuilder<'a> {
     }
 }
 
+struct RetainedChildren {
+    parent: accesskit::Node,
+    ids: FxHashSet<NodeId>,
+    reused: bool,
+}
+
 pub(crate) struct A11yNodeBuilder {
+    previous_groups: FxHashMap<NodeId, RetainedChildren>,
+    groups: FxHashMap<NodeId, RetainedChildren>,
+    synthetic_parents: FxHashSet<NodeId>,
     ids_stack: SmallVec<[NodeId; 16]>,
     nodes_stack: SmallVec<[accesskit::Node; 16]>,
     /// This is the exact type required by accesskit, so we can't just make it a
@@ -392,6 +492,9 @@ pub(crate) struct A11yNodeBuilder {
 impl A11yNodeBuilder {
     fn new() -> Self {
         Self {
+            previous_groups: FxHashMap::default(),
+            groups: FxHashMap::default(),
+            synthetic_parents: FxHashSet::default(),
             ids_stack: SmallVec::new(),
             nodes_stack: SmallVec::new(),
             all_nodes: Vec::new(),
@@ -468,12 +571,24 @@ impl A11yNodeBuilder {
         debug_assert!(self.ids_stack.len() > 1, "pop would remove the root node");
 
         if let (Some(id), Some(node)) = (self.ids_stack.pop(), self.nodes_stack.pop()) {
+            if self.synthetic_parents.contains(&id) {
+                self.groups.insert(
+                    id,
+                    RetainedChildren {
+                        ids: node.children().iter().copied().collect(),
+                        parent: node.clone(),
+                        reused: false,
+                    },
+                );
+            }
             self.all_nodes.push((id, node));
         }
     }
 
     /// Push the root node to start a new frame.
     fn begin_frame(&mut self, window_title: Option<&SharedString>) {
+        self.previous_groups = std::mem::take(&mut self.groups);
+        self.synthetic_parents.clear();
         self.all_nodes.clear();
         self.ids_stack.clear();
         self.nodes_stack.clear();
@@ -585,52 +700,35 @@ impl A11yNodeBuilder {
             focus,
         };
 
-        Self::repair_tree_update(update)
+        self.repair_retained_tree_update(update)
     }
 
-    /// Accesskit panics on invalid [`TreeUpdate`]s. This function defensively
-    /// checks invariants that accesskit panics on, and tries to fix them.
-    fn repair_tree_update(mut update: TreeUpdate) -> TreeUpdate {
-        let node_ids: FxHashSet<NodeId> = update.nodes.iter().map(|(id, _)| *id).collect();
-
-        // Focus must point to a node in the tree.
-        if !node_ids.contains(&update.focus) {
-            log::error!(
-                "a11y: Focused node {:?} is not in the tree ({} nodes). \
-                 Falling back to root. This is a bug in the a11y tree builder.",
-                update.focus,
-                update.nodes.len()
-            );
+    fn repair_retained_tree_update(&mut self, mut update: TreeUpdate) -> TreeUpdate {
+        let node_ids: FxHashSet<_> = update.nodes.iter().map(|(id, _)| *id).collect();
+        let known = |id: &NodeId| {
+            node_ids.contains(id) || self.groups.values().any(|group| group.ids.contains(id))
+        };
+        if !known(&update.focus) {
             update.focus = ROOT_NODE_ID;
         }
-
-        // Every child reference must point to a node in the update.
         for (id, node) in &mut update.nodes {
-            let has_invalid_child = node
-                .children()
-                .iter()
-                .any(|child_id| !node_ids.contains(child_id));
-            if has_invalid_child {
-                let children = node.children();
-                let invalid_count = children
-                    .iter()
-                    .filter(|child_id| !node_ids.contains(child_id))
-                    .count();
-                log::error!(
-                    "a11y: Node {:?} references {} children not present in the tree. \
-                     Stripping invalid child references.",
-                    id,
-                    invalid_count
+            if let Some(group) = self.groups.get(id)
+                && group.reused
+                && group.parent.children().len() == node.children().len()
+                && std::ptr::eq(group.parent.children().as_ptr(), node.children().as_ptr())
+            {
+                continue;
+            }
+            if node.children().iter().any(|child| !known(child)) {
+                node.set_children(
+                    node.children()
+                        .iter()
+                        .copied()
+                        .filter(known)
+                        .collect::<Vec<_>>(),
                 );
-                let valid: Vec<NodeId> = children
-                    .iter()
-                    .copied()
-                    .filter(|child_id| node_ids.contains(child_id))
-                    .collect();
-                node.set_children(valid);
             }
         }
-
         update
     }
 }
@@ -639,10 +737,10 @@ impl A11yNodeBuilder {
 mod tests {
     // Import specific items rather than glob-importing `super`, which would pull
     // in gpui's own `test` attribute macro and shadow the standard one.
-    use super::{A11y, A11yNodeBuilder, ROOT_NODE_ID};
+    use super::{A11y, A11yActivation, A11yNodeBuilder, A11ySubtreeBuilder, ROOT_NODE_ID};
     use crate::FocusId;
     use accesskit::{NodeId, Role};
-    use std::sync::{Arc, atomic::AtomicBool};
+    use std::sync::Arc;
 
     fn test_node() -> accesskit::Node {
         accesskit::Node::new(Role::GenericContainer)
@@ -655,16 +753,80 @@ mod tests {
     }
 
     fn new_a11y() -> A11y {
-        let mut a11y = A11y::new(Arc::new(AtomicBool::new(true)), false, None);
+        let activation = A11yActivation::default();
+        activation.activate();
+        let mut a11y = A11y::new(Arc::new(activation), false, None);
         a11y.begin_frame();
         a11y
+    }
+
+    /// Publishes one frame in which `parent` has synthetic children, retaining
+    /// them when possible, and returns whether it retained them and whether the
+    /// update was sent.
+    fn publish_retained_frame(a11y: &mut A11y, parent: NodeId) -> (bool, bool) {
+        a11y.sync_active_flag();
+        a11y.begin_frame();
+        assert!(a11y.nodes.push(parent, test_node()));
+        let mut builder = A11ySubtreeBuilder::new(parent, &mut a11y.nodes);
+        let retained = builder.retain_children();
+        if !retained {
+            for key in 0..2 {
+                let id = builder.synthetic_node_id(key);
+                assert!(builder.push_child(id, test_node()));
+            }
+        }
+        a11y.nodes.pop();
+        let sent = a11y.sync_active_flag_after_frame();
+        a11y.end_frame(Default::default());
+        (retained, sent)
+    }
+
+    #[test]
+    fn reactivation_between_frames_publishes_a_full_tree() {
+        let activation = Arc::new(A11yActivation::default());
+        activation.activate();
+        let mut a11y = A11y::new(activation.clone(), false, None);
+        let parent = NodeId(1);
+
+        assert_eq!(publish_retained_frame(&mut a11y, parent), (false, true));
+        assert_eq!(publish_retained_frame(&mut a11y, parent), (true, true));
+
+        // The adapter replaces its tree with the initial root on activation.
+        activation.deactivate();
+        activation.activate();
+        assert_eq!(publish_retained_frame(&mut a11y, parent), (false, true));
+    }
+
+    #[test]
+    fn reactivation_during_a_frame_withholds_its_update() {
+        let activation = Arc::new(A11yActivation::default());
+        activation.activate();
+        let mut a11y = A11y::new(activation.clone(), false, None);
+        let parent = NodeId(1);
+        assert_eq!(publish_retained_frame(&mut a11y, parent), (false, true));
+
+        a11y.sync_active_flag();
+        a11y.begin_frame();
+        assert!(a11y.nodes.push(parent, test_node()));
+        assert!(A11ySubtreeBuilder::new(parent, &mut a11y.nodes).retain_children());
+        activation.deactivate();
+        activation.activate();
+        a11y.nodes.pop();
+        assert!(!a11y.sync_active_flag_after_frame());
+        a11y.end_frame(Default::default());
+
+        assert_eq!(publish_retained_frame(&mut a11y, parent), (false, true));
     }
 
     #[test]
     fn accessibility_enabled_is_independent_of_activation() {
         for force_disabled in [false, true] {
             for active in [false, true] {
-                let mut a11y = A11y::new(Arc::new(AtomicBool::new(active)), force_disabled, None);
+                let activation = A11yActivation::default();
+                if active {
+                    activation.activate();
+                }
+                let mut a11y = A11y::new(Arc::new(activation), force_disabled, None);
                 a11y.sync_active_flag();
 
                 assert_eq!(a11y.is_enabled(), !force_disabled);

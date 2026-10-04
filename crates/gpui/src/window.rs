@@ -63,7 +63,7 @@ use std::{
     rc::Rc,
     sync::{
         Arc, Weak,
-        atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst},
+        atomic::{AtomicUsize, Ordering::SeqCst},
     },
     thread::AccessError,
     time::Duration,
@@ -78,9 +78,9 @@ pub use a11y::A11ySubtreeBuilder;
 use native_view::NativeViewState;
 pub use native_view::{NativeView, NativeViewId};
 
-use self::a11y::A11y;
 #[cfg(not(target_family = "wasm"))]
 use self::a11y::ROOT_NODE_ID;
+use self::a11y::{A11y, A11yActivation};
 use crate::util::{
     atomic_incr_if_not_zero, ceil_to_device_pixel, floor_to_device_pixel, round_half_toward_zero,
     round_half_toward_zero_f64, round_stroke_to_device_pixel, round_to_device_pixel,
@@ -2069,7 +2069,7 @@ impl Window {
 
         let accessibility_force_disabled = cx.accessibility_force_disabled;
         let can_use_subpixel_rendering = can_use_subpixel_rendering(platform_window.as_ref());
-        let a11y_active_flag = Arc::new(AtomicBool::new(false));
+        let a11y_activation = Arc::new(A11yActivation::default());
 
         #[cfg(not(target_family = "wasm"))]
         if !accessibility_force_disabled {
@@ -2090,10 +2090,10 @@ impl Window {
 
             platform_window.a11y_init(crate::A11yCallbacks {
                 activation: {
-                    let active_flag = a11y_active_flag.clone();
+                    let a11y_activation = a11y_activation.clone();
                     Box::new(move || {
                         log::info!("Accessibility activated");
-                        active_flag.store(true, SeqCst);
+                        a11y_activation.activate();
                         activation_sender
                             .send_blocking(())
                             .with_context(|| {
@@ -2118,10 +2118,10 @@ impl Window {
                         .log_err();
                 }),
                 deactivation: {
-                    let active_flag = a11y_active_flag.clone();
+                    let a11y_activation = a11y_activation.clone();
                     Box::new(move || {
                         log::info!("Accessibility deactivated");
-                        active_flag.store(false, SeqCst);
+                        a11y_activation.deactivate();
                         deactivation_sender
                             .send_blocking(())
                             .with_context(|| {
@@ -2838,7 +2838,7 @@ impl Window {
             #[cfg(feature = "profiler")]
             debug_frame_overlay: crate::debug_overlay::DebugFrameOverlay::new(),
             a11y: A11y::new(
-                a11y_active_flag,
+                a11y_activation,
                 accessibility_force_disabled,
                 initial_window_title,
             ),
@@ -4661,10 +4661,7 @@ impl Window {
 
         // a11y may have been activated/deactivated halfway through the frame
         let a11y_active_start_of_frame = self.a11y.is_active();
-        self.a11y.sync_active_flag();
-        let a11y_active_end_of_frame = self.a11y.is_active();
-
-        let should_send_a11y_update = a11y_active_start_of_frame && a11y_active_end_of_frame;
+        let should_send_a11y_update = self.a11y.sync_active_flag_after_frame();
 
         if a11y_active_start_of_frame {
             // Harvest frame metadata for the debug dump while the live window
