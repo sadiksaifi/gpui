@@ -199,6 +199,30 @@ impl DisplayConnection {
         dispatch!(self, connection => connection.read_from_clipboard(), headless => None)
     }
 
+    pub(crate) fn read_selection_text(
+        &self,
+        selection: gpui::ClipboardSelection,
+        max_bytes: usize,
+    ) -> Option<String> {
+        dispatch!(
+            self,
+            connection => connection.read_selection_text(selection, max_bytes),
+            headless => None
+        )
+    }
+
+    pub(crate) fn try_write_selection(
+        &self,
+        selection: gpui::ClipboardSelection,
+        item: ClipboardItem,
+    ) -> Result<(), gpui::ClipboardWriteError> {
+        dispatch!(
+            self,
+            connection => connection.try_write_selection(selection, item),
+            headless => Err(gpui::ClipboardWriteError::Unavailable)
+        )
+    }
+
     #[cfg(any(feature = "wayland", feature = "x11"))]
     pub(crate) fn window_identifier(
         &self,
