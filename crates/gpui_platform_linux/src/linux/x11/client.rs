@@ -1272,7 +1272,10 @@ impl X11Client {
                 // Ordered after FocusIn or EnterNotify, before subsequent key transitions.
                 let mut state = self.0.borrow_mut();
                 state.pressed_keys.replace_from_keymap(&event.keys);
-                state.held_modifier_keys.clear();
+                // The pointer can enter without a focus change, while modifier keys pressed in
+                // this window are still down.
+                let held_keys = state.pressed_keys.iter().collect::<Vec<_>>();
+                state.held_modifier_keys.retain_held(&held_keys);
             }
             Event::KeyPress(event) => {
                 let window = self.get_window(event.event)?;
@@ -1290,7 +1293,10 @@ impl X11Client {
                 let code = event.detail.into();
                 let keysym = key_event_state.key_get_one_sym(code);
 
-                if keysym.is_modifier_key() {
+                if state
+                    .held_modifier_keys
+                    .is_modifier_key(&key_event_state, code)
+                {
                     if is_held {
                         return Some(());
                     }
@@ -1353,9 +1359,11 @@ impl X11Client {
                 }
                 let key_event_state = xkb_state_for_key_event(&state.xkb, event.state);
                 let code = event.detail.into();
-                let keysym = key_event_state.key_get_one_sym(code);
 
-                if keysym.is_modifier_key() {
+                if state
+                    .held_modifier_keys
+                    .is_modifier_key(&key_event_state, code)
+                {
                     let client = &mut *state;
                     let native = client.held_modifier_keys.release(
                         &key_event_state,
