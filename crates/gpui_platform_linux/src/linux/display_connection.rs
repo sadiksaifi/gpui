@@ -203,11 +203,31 @@ impl DisplayConnection {
         &self,
         selection: gpui::ClipboardSelection,
         max_bytes: usize,
-    ) -> Option<String> {
+    ) -> gpui::Task<Result<Option<String>, gpui::ClipboardReadError>> {
         dispatch!(
             self,
             connection => connection.read_selection_text(selection, max_bytes),
-            headless => None
+            headless => gpui::Task::ready(Ok(None))
+        )
+    }
+
+    pub(crate) fn read_from_primary_async(
+        &self,
+    ) -> gpui::Task<Result<Option<ClipboardItem>, gpui::ClipboardReadError>> {
+        dispatch!(
+            self,
+            connection => connection.read_from_primary_async(),
+            headless => gpui::Task::ready(Ok(None))
+        )
+    }
+
+    pub(crate) fn read_from_clipboard_async(
+        &self,
+    ) -> gpui::Task<Result<Option<ClipboardItem>, gpui::ClipboardReadError>> {
+        dispatch!(
+            self,
+            connection => connection.read_from_clipboard_async(),
+            headless => gpui::Task::ready(Ok(None))
         )
     }
 

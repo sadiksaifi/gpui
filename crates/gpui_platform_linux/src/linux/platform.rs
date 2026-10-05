@@ -33,9 +33,9 @@ use crate::linux::{
     select_backend,
 };
 use gpui::{
-    Action, ActivityGuard, AnyWindowHandle, ClipboardItem, CursorStyle, ForegroundExecutor,
-    GraphicalEnvironment, Keymap, Menu, MenuItem, OwnedMenu, PathPromptOptions, Platform,
-    PlatformDisplay, PlatformKeyboardLayout, PlatformKeyboardMapper, PlatformTextSystem,
+    Action, ActivityGuard, AnyWindowHandle, ClipboardItem, ClipboardReadError, CursorStyle,
+    ForegroundExecutor, GraphicalEnvironment, Keymap, Menu, MenuItem, OwnedMenu, PathPromptOptions,
+    Platform, PlatformDisplay, PlatformKeyboardLayout, PlatformKeyboardMapper, PlatformTextSystem,
     PlatformWindow, PowerMode, Result, RunnableVariant, Task, ThermalState, WindowAppearance,
     WindowButtonLayout, WindowParams, WindowingModes, WindowingRequest,
 };
@@ -1183,7 +1183,7 @@ impl Platform for LinuxPlatform {
         &self,
         selection: gpui::ClipboardSelection,
         max_bytes: usize,
-    ) -> Option<String> {
+    ) -> Task<Result<Option<String>, ClipboardReadError>> {
         self.connection
             .borrow()
             .read_selection_text(selection, max_bytes)
@@ -1213,6 +1213,14 @@ impl Platform for LinuxPlatform {
 
     fn read_from_clipboard(&self) -> Option<ClipboardItem> {
         self.connection.borrow().read_from_clipboard()
+    }
+
+    fn read_from_primary_async(&self) -> Task<Result<Option<ClipboardItem>, ClipboardReadError>> {
+        self.connection.borrow().read_from_primary_async()
+    }
+
+    fn read_from_clipboard_async(&self) -> Task<Result<Option<ClipboardItem>, ClipboardReadError>> {
+        self.connection.borrow().read_from_clipboard_async()
     }
 
     fn add_recent_document(&self, _path: &Path) {}

@@ -70,7 +70,7 @@ use gpui::{
     AnyWindowHandle, Bounds, ClipboardItem, CursorStyle, FileDropEvent, FrameRequestSource,
     Keystroke, Modifiers, ModifiersChangedEvent, MouseButton, Pixels, PlatformDisplay,
     PlatformFrameSignal, PlatformInput, PlatformKeyboardLayout, PlatformWindow, Point,
-    RequestFrameOptions, ScrollDelta, Size, TouchPhase, WindowButtonLayout, WindowParams,
+    RequestFrameOptions, ScrollDelta, Size, Task, TouchPhase, WindowButtonLayout, WindowParams,
     WindowVisibility, point, px,
 };
 use gpui_renderer_wgpu::{CompositorGpuHint, GpuContext};
@@ -1981,13 +1981,19 @@ impl X11Client {
         &self,
         selection: gpui::ClipboardSelection,
         max_bytes: usize,
-    ) -> Option<String> {
+    ) -> Task<Result<Option<String>, gpui::ClipboardReadError>> {
         let state = self.0.borrow();
         let kind = match selection {
             gpui::ClipboardSelection::Clipboard => clipboard::ClipboardKind::Clipboard,
             gpui::ClipboardSelection::Primary => clipboard::ClipboardKind::Primary,
         };
-        state.clipboard.get_text(kind, max_bytes).ok()
+        state.clipboard.prepare_text_read(kind, max_bytes).spawn(
+            &state
+                .common
+                .borrow()
+                .foreground_executor
+                .background_executor(),
+        )
     }
 
     pub(crate) fn try_write_selection(
@@ -2061,6 +2067,45 @@ impl X11Client {
             .get_any(clipboard::ClipboardKind::Clipboard)
             .context("X11: Failed to read from clipboard (clipboard)")
             .log_with_level(log::Level::Debug)
+    }
+
+    pub(crate) fn read_from_primary_async(
+        &self,
+    ) -> Task<Result<Option<gpui::ClipboardItem>, gpui::ClipboardReadError>> {
+        let state = self.0.borrow();
+        state
+            .clipboard
+            .prepare_read(clipboard::ClipboardKind::Primary)
+            .spawn(
+                &state
+                    .common
+                    .borrow()
+                    .foreground_executor
+                    .background_executor(),
+            )
+    }
+
+    pub(crate) fn read_from_clipboard_async(
+        &self,
+    ) -> Task<Result<Option<gpui::ClipboardItem>, gpui::ClipboardReadError>> {
+        let state = self.0.borrow();
+        // The item this app copied carries metadata that the X11 selection does not.
+        if state
+            .clipboard
+            .is_owner(clipboard::ClipboardKind::Clipboard)
+        {
+            return Task::ready(Ok(state.clipboard_item.clone()));
+        }
+        state
+            .clipboard
+            .prepare_read(clipboard::ClipboardKind::Clipboard)
+            .spawn(
+                &state
+                    .common
+                    .borrow()
+                    .foreground_executor
+                    .background_executor(),
+            )
     }
 
     pub(crate) fn active_window(&self) -> Option<AnyWindowHandle> {
