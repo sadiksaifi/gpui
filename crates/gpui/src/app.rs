@@ -2086,7 +2086,8 @@ impl App {
     ///
     /// macOS supports both. On Wayland, transparency is always supported and blur needs the
     /// compositor's background effect or KDE blur protocol. On X11, transparency needs a
-    /// compositing manager at startup and blur is unsupported. Headless Linux supports neither.
+    /// compositing manager at startup and blur needs KWin's blur effect. Headless Linux supports
+    /// neither.
     pub fn window_background_support(&self) -> WindowBackgroundSupport {
         self.platform.window_background_support()
     }
