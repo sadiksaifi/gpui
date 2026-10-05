@@ -96,6 +96,7 @@ use crate::linux::{
     DOUBLE_CLICK_INTERVAL, LinuxCommon, LinuxKeyboardLayout, PIPE_READ_TIMEOUT, SCROLL_LINES,
     capslock_from_xkb,
     clipboard_formats::uri_list,
+    clipboard_transfer::PreparedRead,
     compose::{ComposeKeys, ComposeText, feed_compose},
     cursor_style_to_icon_names, get_xkb_compose_state, is_within_click_distance,
     keystroke_from_xkb, modifiers_from_xkb, new_xkb_context, open_uri_internal,
@@ -116,7 +117,7 @@ use gpui::{
     KeyUpEvent, Keystroke, Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent,
     MouseExitEvent, MouseMoveEvent, MouseUpEvent, NavigationDirection, Pixels, PlatformDisplay,
     PlatformFrameSignal, PlatformInput, PlatformKeyboardLayout, PlatformWindow, Point, ScrollDelta,
-    ScrollEvent, ScrollSource, SharedString, Size, TouchPhase, WindowBackgroundSupport,
+    ScrollEvent, ScrollSource, SharedString, Size, Task, TouchPhase, WindowBackgroundSupport,
     WindowButtonLayout, WindowKind, WindowParams, point, px, size,
 };
 use gpui_renderer_wgpu::{CompositorGpuHint, GpuContext};
@@ -1283,6 +1284,51 @@ impl WaylandConnection {
 }
 
 impl WaylandConnection {
+    /// Reads a selection's item off the main thread, then retains an external result for
+    /// later reads while its offer is still the selection.
+    fn read_selection_item(
+        &self,
+        selection: gpui::ClipboardSelection,
+    ) -> Task<Result<Option<gpui::ClipboardItem>, gpui::ClipboardReadError>> {
+        let state = self.0.borrow();
+        if selection == gpui::ClipboardSelection::Primary && state.primary_selection.is_none() {
+            return Task::ready(Err(gpui::ClipboardReadError::Unavailable));
+        }
+        let (offer, read) = (
+            state.clipboard.offer_id(selection),
+            state.clipboard.prepare_read(selection),
+        );
+        let (PreparedRead::Transfer(_), Some(offer)) = (&read, offer) else {
+            return read.spawn(
+                &state
+                    .common
+                    .borrow()
+                    .foreground_executor
+                    .background_executor(),
+            );
+        };
+        let transfer = read.spawn(
+            &state
+                .common
+                .borrow()
+                .foreground_executor
+                .background_executor(),
+        );
+        let client = Rc::downgrade(&self.0);
+        state.common.borrow().foreground_executor.spawn(async move {
+            let item = transfer.await;
+            if let Ok(Some(item)) = &item
+                && let Some(client) = client.upgrade()
+            {
+                client
+                    .borrow_mut()
+                    .clipboard
+                    .retain_read(selection, &offer, item.clone());
+            }
+            item
+        })
+    }
+
     pub(crate) fn keyboard_layout(&self) -> Box<dyn PlatformKeyboardLayout> {
         Box::new(self.0.borrow().keyboard_layout.clone())
     }
@@ -1520,12 +1566,21 @@ impl WaylandConnection {
         &self,
         selection: gpui::ClipboardSelection,
         max_bytes: usize,
-    ) -> Option<String> {
+    ) -> Task<Result<Option<String>, gpui::ClipboardReadError>> {
         let state = self.0.borrow();
         if selection == gpui::ClipboardSelection::Primary && state.primary_selection.is_none() {
-            return None;
+            return Task::ready(Err(gpui::ClipboardReadError::Unavailable));
         }
-        state.clipboard.read_text(selection, max_bytes)
+        state
+            .clipboard
+            .prepare_text_read(selection, max_bytes)
+            .spawn(
+                &state
+                    .common
+                    .borrow()
+                    .foreground_executor
+                    .background_executor(),
+            )
     }
 
     pub(crate) fn read_from_primary(&self) -> Option<gpui::ClipboardItem> {
@@ -1534,6 +1589,18 @@ impl WaylandConnection {
 
     pub(crate) fn read_from_clipboard(&self) -> Option<gpui::ClipboardItem> {
         self.0.borrow_mut().clipboard.read()
+    }
+
+    pub(crate) fn read_from_primary_async(
+        &self,
+    ) -> Task<Result<Option<gpui::ClipboardItem>, gpui::ClipboardReadError>> {
+        self.read_selection_item(gpui::ClipboardSelection::Primary)
+    }
+
+    pub(crate) fn read_from_clipboard_async(
+        &self,
+    ) -> Task<Result<Option<gpui::ClipboardItem>, gpui::ClipboardReadError>> {
+        self.read_selection_item(gpui::ClipboardSelection::Clipboard)
     }
 
     pub(crate) fn active_window(&self) -> Option<AnyWindowHandle> {
