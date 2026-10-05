@@ -172,6 +172,26 @@ enum RefreshState {
     },
 }
 
+impl RefreshState {
+    /// Whether `timer` is the refresh timer this state runs. Events a timer processes can
+    /// replace it with another, which must then be the only one to park the window.
+    fn is_driven_by(&self, timer: RegistrationToken) -> bool {
+        matches!(self, Self::PeriodicRefresh { event_loop_token, .. } if *event_loop_token == timer)
+    }
+
+    /// Stops `timer` until the window requests another frame. Returns false, changing nothing,
+    /// when `timer` is not the refresh timer this state runs.
+    fn park(&mut self, timer: RegistrationToken) -> bool {
+        match *self {
+            Self::PeriodicRefresh { refresh_rate, .. } if self.is_driven_by(timer) => {
+                *self = Self::Parked { refresh_rate };
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
 #[derive(Debug)]
 #[non_exhaustive]
 enum EventHandlerError {
@@ -744,6 +764,7 @@ impl X11Client {
         loop {
             let mut events = Vec::new();
             let mut windows_to_refresh = FxHashSet::default();
+            let mut configured_windows = FxHashSet::default();
 
             // event handlers for new keyboard / remapping refresh the state without using event
             // details, this deduplicates them.
@@ -755,6 +776,10 @@ impl X11Client {
                         match event {
                             Event::Expose(expose_event) => {
                                 windows_to_refresh.insert(expose_event.window);
+                            }
+                            Event::ConfigureNotify(configure_event) => {
+                                configured_windows.insert(configure_event.window);
+                                events.push(event);
                             }
                             Event::KeyPress(_) | Event::KeyRelease(_) => {
                                 // Keys must be translated with the keymap they were typed with.
@@ -860,6 +885,31 @@ impl X11Client {
                         signal_source: FrameRequestSource::NativeCallback,
                     });
                 }
+            }
+
+            // A resized window presents a frame at its new size before the client waits for
+            // the next event, so the window manager shows no stretched or stale frame, and a
+            // sync request completes as soon as that frame is drawn.
+            for x_window in configured_windows {
+                let window = self
+                    .0
+                    .borrow()
+                    .windows
+                    .get(&x_window)
+                    .map(|window| (window.is_mapped, window.window.clone()));
+                let Some((is_mapped, window)) = window else {
+                    continue;
+                };
+                if is_mapped && window.needs_configured_frame() {
+                    window.refresh(RequestFrameOptions {
+                        require_presentation: true,
+                        force_render: false,
+                        signal_at: PlatformFrameSignal::capture(Instant::now),
+                        signal_source: FrameRequestSource::NativeCallback,
+                    });
+                }
+                // A frame that could not be drawn must not leave the window manager waiting.
+                window.complete_sync_request();
             }
         }
         Ok(())
@@ -969,11 +1019,7 @@ impl X11Client {
 
                 let mut state = self.0.borrow_mut();
                 if atom == state.atoms._NET_WM_SYNC_REQUEST {
-                    window.state.borrow_mut().last_sync_counter =
-                        Some(x11rb::protocol::sync::Int64 {
-                            lo: arg2,
-                            hi: arg3 as i32,
-                        })
+                    window.state.borrow_mut().sync_request.request(arg2, arg3);
                 }
 
                 if event.type_ == state.atoms.XdndEnter {
@@ -2211,17 +2257,27 @@ impl X11ClientState {
         }
     }
 
+    /// Whether `timer` is still the refresh timer of a window.
+    fn refresh_loop_is_current(&self, x_window: xproto::Window, timer: RegistrationToken) -> bool {
+        self.windows
+            .get(&x_window)
+            .and_then(|window_ref| window_ref.refresh_state.as_ref())
+            .is_some_and(|state| state.is_driven_by(timer))
+    }
+
     /// Stops a visible window's refresh timer until the window requests another frame. Returns
     /// whether the window was parked, in which case its timer must not fire again.
-    fn park_refresh_loop(&mut self, x_window: xproto::Window) -> bool {
+    fn park_refresh_loop(&mut self, x_window: xproto::Window, timer: RegistrationToken) -> bool {
         let Some(window_ref) = self.windows.get_mut(&x_window) else {
             return false;
         };
-        let Some(RefreshState::PeriodicRefresh { refresh_rate, .. }) = window_ref.refresh_state
-        else {
+        if !window_ref
+            .refresh_state
+            .as_mut()
+            .is_some_and(|state| state.park(timer))
+        {
             return false;
-        };
-        window_ref.refresh_state = Some(RefreshState::Parked { refresh_rate });
+        }
         window_ref.window.frame_demand.set_parked(true);
         true
     }
@@ -2235,21 +2291,38 @@ impl X11ClientState {
         x_window: xproto::Window,
         refresh_rate: Duration,
     ) -> RegistrationToken {
-        self.loop_handle
+        let own_token = Rc::new(std::cell::Cell::new(None::<RegistrationToken>));
+        let token = self
+            .loop_handle
             .insert_source(calloop::timer::Timer::immediate(), {
                 let this = self.this.clone();
+                let own_token = own_token.clone();
                 move |mut instant, (), _| {
                     let Some(client) = this.get_client() else {
                         return calloop::timer::TimeoutAction::Drop;
                     };
-                    let (xcb_connection, window) = {
-                        let state = client.0.borrow();
-                        let window = state
-                            .windows
-                            .get(&x_window)
-                            .map(|window_ref| window_ref.window.clone());
-                        (state.xcb_connection.clone(), window)
+                    let Some(own_token) = own_token.get() else {
+                        return calloop::timer::TimeoutAction::Drop;
                     };
+                    // Events already read from the connection, such as a ConfigureNotify, must
+                    // apply before the frame, or it would present at a size the window no
+                    // longer has.
+                    let xcb_connection = client.0.borrow().xcb_connection.clone();
+                    client.process_x11_events(&xcb_connection).log_err();
+                    // Those events can stop this timer or replace it with another.
+                    if !client
+                        .0
+                        .borrow()
+                        .refresh_loop_is_current(x_window, own_token)
+                    {
+                        return calloop::timer::TimeoutAction::Drop;
+                    }
+                    let window = client
+                        .0
+                        .borrow()
+                        .windows
+                        .get(&x_window)
+                        .map(|window_ref| window_ref.window.clone());
                     if let Some(window) = &window {
                         window.frame_demand.take_request();
                         window.refresh(RequestFrameOptions {
@@ -2259,11 +2332,10 @@ impl X11ClientState {
                             signal_source: FrameRequestSource::LocalSchedule,
                         });
                     }
-                    client.process_x11_events(&xcb_connection).log_err();
 
                     if let Some(window) = window
                         && !window.frame_demand.is_requested()
-                        && client.0.borrow_mut().park_refresh_loop(x_window)
+                        && client.0.borrow_mut().park_refresh_loop(x_window, own_token)
                     {
                         return calloop::timer::TimeoutAction::Drop;
                     }
@@ -2276,7 +2348,9 @@ impl X11ClientState {
                     calloop::timer::TimeoutAction::ToInstant(instant)
                 }
             })
-            .expect("Failed to initialize window refresh timer")
+            .expect("Failed to initialize window refresh timer");
+        own_token.set(Some(token));
+        token
     }
 
     fn get_cursor_icon(&mut self, style: CursorStyle) -> Option<xproto::Cursor> {
@@ -3195,6 +3269,39 @@ fn xkb_state_for_key_event(xkb: &xkbc::State, event_state: xproto::KeyButMask) -
     );
 
     key_event_state
+}
+
+#[cfg(test)]
+mod refresh_state_tests {
+    use super::*;
+
+    #[test]
+    fn only_the_current_refresh_timer_parks_a_window() {
+        let event_loop = calloop::EventLoop::<()>::try_new().unwrap();
+        let timer = || {
+            event_loop
+                .handle()
+                .insert_source(calloop::timer::Timer::immediate(), |_, _, _| {
+                    calloop::timer::TimeoutAction::Drop
+                })
+                .unwrap()
+        };
+        let (replaced, current) = (timer(), timer());
+        let refresh_rate = Duration::from_millis(16);
+        let mut state = RefreshState::PeriodicRefresh {
+            refresh_rate,
+            event_loop_token: current,
+        };
+
+        // A timer whose events replaced it must leave the replacement running.
+        assert!(!state.is_driven_by(replaced));
+        assert!(!state.park(replaced));
+        assert!(state.is_driven_by(current));
+
+        assert!(state.park(current));
+        assert!(matches!(state, RefreshState::Parked { .. }));
+        assert!(!state.park(current));
+    }
 }
 
 #[cfg(test)]
