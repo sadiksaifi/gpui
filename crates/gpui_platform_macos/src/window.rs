@@ -1525,7 +1525,9 @@ impl MacWindow {
 impl Drop for MacWindow {
     fn drop(&mut self) {
         let mut this = self.0.lock();
-        this.accesskit.take();
+        // Releasing the adapter releases native accessibility children, whose
+        // teardown can call back into the view, so it is dropped after the lock.
+        let accesskit = this.accesskit.take();
         this.released = true;
         this.request_frame_callback.take();
         this.renderer.destroy();
@@ -1560,6 +1562,8 @@ impl Drop for MacWindow {
                 }
             })
             .detach();
+        drop(this);
+        drop(accesskit);
     }
 }
 
@@ -2911,6 +2915,28 @@ impl PlatformWindow for MacWindow {
         }
     }
 
+    fn a11y_set_native_children(&self, children: gpui::NativeAccessibilityChildren) {
+        // The adapter sends `setAccessibilityParent:` to each element and releases the
+        // elements it replaces, and either can call back into this view, so it runs
+        // outside the window-state lock.
+        with_unlocked_accesskit_host(&self.0, |host| {
+            let pointers = children.iter().map(|(node, elements)| {
+                (
+                    *node,
+                    elements
+                        .iter()
+                        .map(gpui::NativeAccessibilityElement::as_ptr)
+                        .collect(),
+                )
+            });
+            // SAFETY: Each element wraps a live NSObject implementing NSAccessibility while
+            // its owner is alive. `children` keeps every owner alive until the adapter has
+            // retained its element.
+            unsafe { host.adapter.set_native_children(pointers) };
+        });
+        drop(children);
+    }
+
     fn a11y_update_window_bounds(&self) {
         // macOS handles window bounds tracking automatically via NSAccessibility.
     }
@@ -3128,6 +3154,16 @@ fn with_accesskit_host<R>(this: &AnyObject, f: impl FnOnce(&mut AccessKitHost) -
     // SAFETY: AppKit sends accessibility messages to a `GPUIView`, which owns
     // the window-state ivar. The state is absent while the view deallocates.
     let window_state = unsafe { window_state_if_set(this) }?;
+    with_unlocked_accesskit_host(&window_state, f)
+}
+
+/// Runs `f` with the window's accesskit host taken out of the window-state
+/// lock, so native code it reaches can query the view. Returns `None` when
+/// accessibility is not initialized or the host is already in use.
+fn with_unlocked_accesskit_host<R>(
+    window_state: &Mutex<MacWindowState>,
+    f: impl FnOnce(&mut AccessKitHost) -> R,
+) -> Option<R> {
     let mut host = window_state.lock().accesskit.take()?;
     let result = f(&mut host);
     let mut lock = window_state.lock();
