@@ -1455,6 +1455,13 @@ pub trait StatefulInteractiveElement: InteractiveElement {
         self
     }
 
+    /// Mark this element as modal: assistive technology confines navigation to
+    /// it while it is presented.
+    fn aria_modal(mut self, modal: bool) -> Self {
+        self.interactivity().aria.modal = modal;
+        self
+    }
+
     /// Set the expanded state for this element.
     fn aria_expanded(mut self, expanded: bool) -> Self {
         self.interactivity().aria.expanded = Some(expanded);
@@ -2215,6 +2222,7 @@ pub(crate) struct AriaProperties {
     pub(crate) keyshortcuts: Option<SharedString>,
     pub(crate) selected: Option<bool>,
     pub(crate) disabled: bool,
+    pub(crate) modal: bool,
     pub(crate) expanded: Option<bool>,
     pub(crate) toggled: Option<accesskit::Toggled>,
     pub(crate) numeric_value: Option<f64>,
@@ -3704,6 +3712,9 @@ impl Interactivity {
         }
         if self.aria.disabled {
             node.set_disabled();
+        }
+        if self.aria.modal {
+            node.set_modal();
         }
         if let Some(expanded) = self.aria.expanded {
             node.set_expanded(expanded);
