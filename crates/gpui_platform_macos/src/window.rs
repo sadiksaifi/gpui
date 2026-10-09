@@ -566,6 +566,14 @@ struct TrafficLightFrames {
     zoom: NSRect,
 }
 
+/// AppKit's autoresizing masks for the standard buttons, held while GPUI pins them.
+#[derive(Clone, Copy)]
+struct TrafficLightMasks {
+    close: NSAutoresizingMaskOptions,
+    minimize: NSAutoresizingMaskOptions,
+    zoom: NSAutoresizingMaskOptions,
+}
+
 struct TrafficLightButtons {
     close: Retained<NSButton>,
     minimize: Retained<NSButton>,
@@ -706,6 +714,9 @@ struct MacWindowState {
     native_titlebar_visible: bool,
     traffic_light_frames: Option<TrafficLightFrames>,
     pre_fullscreen_traffic_light_frames: Option<TrafficLightFrames>,
+    // Kept apart from the frames, which `window_did_exit_fullscreen` can discard while the
+    // buttons are pinned, so a later capture never mistakes GPUI's masks for AppKit's.
+    native_traffic_light_masks: Option<TrafficLightMasks>,
     transparent_titlebar: bool,
     previous_modifiers_changed_event: Option<PlatformInput>,
     keystroke_for_do_command: Option<Keystroke>,
@@ -782,6 +793,20 @@ impl MacWindowState {
                 let zoom_x = minimize_x + button_width + button_padding;
 
                 titlebar_container.setFrame(titlebar_frame);
+                // AppKit lays the container out at its own height while the window exits
+                // fullscreen. Pinning the buttons to its top keeps their offset from the
+                // window's top edge until the exit finishes and the container is resized again.
+                if self.native_traffic_light_masks.is_none() {
+                    self.native_traffic_light_masks = Some(TrafficLightMasks {
+                        close: buttons.close.autoresizingMask(),
+                        minimize: buttons.minimize.autoresizingMask(),
+                        zoom: buttons.zoom.autoresizingMask(),
+                    });
+                }
+                let pinned_to_top = NSAutoresizingMaskOptions::ViewMinYMargin;
+                buttons.close.setAutoresizingMask(pinned_to_top);
+                buttons.minimize.setAutoresizingMask(pinned_to_top);
+                buttons.zoom.setAutoresizingMask(pinned_to_top);
                 buttons.close.setFrameOrigin(NSPoint::new(
                     traffic_light_position.x.to_f64(),
                     traffic_light_position.y.to_f64(),
@@ -880,6 +905,13 @@ impl MacWindowState {
     }
 
     fn restore_traffic_light(&mut self) {
+        if let Some(masks) = self.native_traffic_light_masks.take()
+            && let Some(buttons) = self.traffic_light_buttons()
+        {
+            buttons.close.setAutoresizingMask(masks.close);
+            buttons.minimize.setAutoresizingMask(masks.minimize);
+            buttons.zoom.setAutoresizingMask(masks.zoom);
+        }
         if let Some(frames) = self.traffic_light_frames.take() {
             let Some(buttons) = self.traffic_light_buttons() else {
                 return;
@@ -1202,6 +1234,7 @@ impl MacWindow {
                     native_titlebar_visible: true,
                     traffic_light_frames: None,
                     pre_fullscreen_traffic_light_frames: None,
+                    native_traffic_light_masks: None,
                     transparent_titlebar: titlebar
                         .as_ref()
                         .is_none_or(|titlebar| titlebar.appears_transparent),
