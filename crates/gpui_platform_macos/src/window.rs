@@ -257,6 +257,10 @@ unsafe fn build_classes() {
                 sel!(doCommandBySelector:),
                 do_command_by_selector as extern "C" fn(_, Sel, Sel),
             );
+            decl.add_method(
+                sel!(cancelOperation:),
+                cancel_operation as extern "C" fn(_, Sel, *mut AnyObject),
+            );
 
             decl.add_method(
                 sel!(acceptsFirstMouse:),
@@ -3308,6 +3312,22 @@ fn dispatch_key_event(
     native_event: *mut AnyObject,
     key_equivalent: bool,
 ) -> Bool {
+    let state = unsafe { get_window_state(this) };
+    let previous_phase = {
+        let mut state = state.lock();
+        std::mem::replace(&mut state.offering_key_equivalent, key_equivalent)
+    };
+    // Input-context editing selectors can invoke the callback before run_callback.
+    let handled = dispatch_key_event_inner(this, native_event, key_equivalent);
+    state.lock().offering_key_equivalent = previous_phase;
+    handled
+}
+
+fn dispatch_key_event_inner(
+    this: &AnyObject,
+    native_event: *mut AnyObject,
+    key_equivalent: bool,
+) -> Bool {
     let window_state = unsafe { get_window_state(this) };
     let lock = window_state.as_ref().lock();
 
@@ -3319,20 +3339,13 @@ fn dispatch_key_event(
     };
 
     let run_callback = |event: PlatformInput| -> Bool {
-        let (mut callback, previous_phase) = {
-            let mut state = window_state.lock();
-            let previous_phase = state.offering_key_equivalent;
-            state.offering_key_equivalent = key_equivalent;
-            (state.event_callback.take(), previous_phase)
-        };
+        let mut callback = window_state.lock().event_callback.take();
         let handled: Bool = if let Some(callback) = callback.as_mut() {
             (!callback(event).propagate).to_objc()
         } else {
             Bool::NO
         };
-        let mut state = window_state.lock();
-        state.event_callback = callback;
-        state.offering_key_equivalent = previous_phase;
+        window_state.lock().event_callback = callback;
         handled
     };
 
@@ -4339,28 +4352,36 @@ extern "C" fn attributed_substring_for_proposed_range(
 
 // We ignore which selector it asks us to do because the user may have
 // bound the shortcut to something else.
+// AppKit otherwise synthesizes a bare Escape for Command-Period. Own cancellation so
+// the original native event reaches raw input after menu arbitration instead.
+extern "C" fn cancel_operation(this: &AnyObject, _: Sel, _: *mut AnyObject) {
+    let state = unsafe { get_window_state(this) };
+    let lock = state.lock();
+    if lock.keystroke_for_do_command.is_some() {
+        drop(lock);
+        do_command_by_selector(this, sel!(doCommandBySelector:), sel!(cancelOperation:));
+        return;
+    }
+    let current: *mut AnyObject = unsafe {
+        let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+        msg_send![app, currentEvent]
+    };
+    let pending = lock
+        .key_equivalent_event
+        .as_ref()
+        .is_some_and(|(event, handled)| !handled && Retained::as_ptr(event).cast_mut() == current);
+    drop(lock);
+    if pending {
+        handle_key_event(this, current, false);
+    }
+}
+
 // Editing selectors preserve the original key for applications that own raw terminal input.
-extern "C" fn do_command_by_selector(this: &AnyObject, _: Sel, selector: Sel) {
+extern "C" fn do_command_by_selector(this: &AnyObject, _: Sel, _: Sel) {
     let state = unsafe { get_window_state(this) };
     let mut lock = state.lock();
     let event = lock.keystroke_for_do_command.take();
     if event.is_none() {
-        // NSWindow delivers Command-Period as cancel: instead of keyDown:.
-        // Match the retained NSEvent itself, not a keystroke or timestamp that can repeat.
-        let current: *mut AnyObject = unsafe {
-            let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
-            msg_send![app, currentEvent]
-        };
-        let pending = lock
-            .key_equivalent_event
-            .as_ref()
-            .is_some_and(|(event, handled)| {
-                !handled && Retained::as_ptr(event).cast_mut() == current
-            });
-        drop(lock);
-        if selector == sel!(cancel:) && pending {
-            handle_key_event(this, current, false);
-        }
         return;
     }
     let mut event_callback = lock.event_callback.take();
