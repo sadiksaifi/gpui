@@ -1514,6 +1514,51 @@ impl Drop for MacWindow {
     }
 }
 
+// AppKit serializes desktop tiling state in its saved-frame JSON suffix.
+// Fill is position 9; positions 1 through 8 are half- and quarter-screen layouts.
+// Unknown formats must use the standard zoom fallback instead of guessing geometry.
+unsafe fn native_tiling_position(window: *mut AnyObject) -> Option<NSInteger> {
+    unsafe {
+        let saved_frame: *mut AnyObject = msg_send![window, stringWithSavedFrame];
+        if saved_frame.is_null() {
+            return None;
+        }
+        let saved_frame = saved_frame.to_str();
+        let json = ns_string(&saved_frame[saved_frame.find('{')?..]);
+        // NSUTF8StringEncoding
+        let data: *mut AnyObject = msg_send![json, dataUsingEncoding: 4usize];
+        if data.is_null() {
+            return None;
+        }
+        let metadata: *mut AnyObject = msg_send![class!(NSJSONSerialization),
+            JSONObjectWithData: data, options: 0usize, error: ptr::null_mut::<*mut AnyObject>()];
+        if metadata.is_null() {
+            return None;
+        }
+        let is_dictionary: Bool = msg_send![metadata, isKindOfClass: class!(NSDictionary)];
+        if !is_dictionary.as_bool() {
+            return None;
+        }
+        let state: *mut AnyObject = msg_send![metadata, objectForKey: ns_string("tilingState")];
+        if state.is_null() {
+            return None;
+        }
+        let is_dictionary: Bool = msg_send![state, isKindOfClass: class!(NSDictionary)];
+        if !is_dictionary.as_bool() {
+            return None;
+        }
+        let position: *mut AnyObject = msg_send![state, objectForKey: ns_string("tilingPosition")];
+        if position.is_null() {
+            return None;
+        }
+        let is_number: Bool = msg_send![position, isKindOfClass: class!(NSNumber)];
+        if !is_number.as_bool() {
+            return None;
+        }
+        Some(msg_send![position, integerValue])
+    }
+}
+
 /// Calls `f` if the window is not closed.
 ///
 /// This should be used when spawning foreground tasks interacting with the
@@ -2470,7 +2515,36 @@ impl PlatformWindow for MacWindow {
                                     // "Tiled windows have margins" setting.
                                     let responds_to_zoom_fill: Bool =
                                         msg_send![window, respondsToSelector: sel!(_zoomFill:)];
-                                    if responds_to_zoom_fill == Bool::YES {
+                                    let responds_to_zoom_untile: Bool =
+                                        msg_send![window, respondsToSelector: sel!(_zoomUntile:)];
+                                    if responds_to_zoom_fill == Bool::YES
+                                        && responds_to_zoom_untile == Bool::YES
+                                    {
+                                        // `isZoomed` misses Fill with margins, and Return to Previous
+                                        // Size is also available for half- and quarter-screen layouts.
+                                        let restore_item: *mut AnyObject =
+                                            msg_send![class!(NSMenuItem), new];
+                                        let _: () =
+                                            msg_send![restore_item, setAction: sel!(_zoomUntile:)];
+                                        let can_restore: Bool =
+                                            msg_send![window, validateMenuItem: restore_item];
+                                        let _: () = msg_send![restore_item, release];
+                                        if can_restore == Bool::YES {
+                                            match native_tiling_position(window) {
+                                                Some(9) => {
+                                                    let _: () = msg_send![window, _zoomUntile: ptr::null_mut::<AnyObject>()];
+                                                }
+                                                Some(1..=8) => {
+                                                    let _: () = msg_send![window, _zoomFill: ptr::null_mut::<AnyObject>()];
+                                                }
+                                                _ => {
+                                                    let _: () = msg_send![window, zoom: ptr::null_mut::<AnyObject>()];
+                                                }
+                                            }
+                                        } else {
+                                            let _: () = msg_send![window, _zoomFill: ptr::null_mut::<AnyObject>()];
+                                        }
+                                    } else if responds_to_zoom_fill == Bool::YES {
                                         let _: () = msg_send![window, _zoomFill: ptr::null_mut::<AnyObject>()];
                                     } else {
                                         let _: () = msg_send![window, zoom: ptr::null_mut::<AnyObject>()];
