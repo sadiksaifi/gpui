@@ -31,6 +31,7 @@ mod native {
     const COMMAND: usize = 1 << 20;
     const CONTROL: usize = 1 << 18;
     const FUNCTION: usize = 1 << 23;
+    const OPTION: usize = 1 << 19;
     const KEY_DOWN: usize = 10;
 
     struct Fixture {
@@ -191,6 +192,62 @@ mod native {
                         events.borrow()[8].1.is_held,
                         "editing-selector fallback preserves repeat metadata"
                     );
+
+                    let option_arrow = make_event("\u{f702}", 123, true, OPTION);
+                    assert!(
+                        !offer(&option_arrow),
+                        "editing selectors retain the native offer phase"
+                    );
+                    assert_eq!(events.borrow().len(), 10);
+                    assert!(events.borrow()[9].0);
+                    down(&option_arrow);
+                    assert_eq!(events.borrow().len(), 11);
+                    assert!(!events.borrow()[10].0);
+                    assert!(events.borrow()[10].1.is_held);
+
+                    let escape = make_event("\u{1b}", 53, false, 0);
+                    down(&escape);
+                    assert_eq!(events.borrow().len(), 12);
+                    assert_eq!(events.borrow()[11].1.keystroke.key, "escape");
+                    assert!(!events.borrow()[11].0);
+                }
+                // Drive AppKit's real cancellation route, including currentEvent ownership.
+                events.borrow_mut().clear();
+                // SAFETY: As above.
+                unsafe {
+                    let window: *mut AnyObject = msg_send![view, window];
+                    let number: isize = msg_send![window, windowNumber];
+                    let text = NSString::from_str(".");
+                    let event: *mut AnyObject = msg_send![
+                        class!(NSEvent),
+                        keyEventWithType: KEY_DOWN,
+                        location: NSPoint::new(0., 0.),
+                        modifierFlags: COMMAND,
+                        timestamp: 0.0f64,
+                        windowNumber: number,
+                        context: std::ptr::null_mut::<AnyObject>(),
+                        characters: &*text,
+                        charactersIgnoringModifiers: &*text,
+                        isARepeat: Bool::NO,
+                        keyCode: 47u16
+                    ];
+                    let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+                    let _: () = msg_send![app, postEvent: event, atStart: Bool::NO];
+                }
+                cx.background_executor()
+                    .timer(Duration::from_millis(100))
+                    .await;
+                {
+                    let events = events.borrow();
+                    assert_eq!(
+                        events.len(),
+                        2,
+                        "Command-Period has one offer and one ordinary delivery"
+                    );
+                    assert!(events[0].0);
+                    assert!(!events[1].0);
+                    assert_eq!(events[1].1.keystroke.key, ".");
+                    assert!(events[1].1.keystroke.modifiers.platform);
                 }
                 println!("key_equivalents status=pass");
                 cx.update(|cx| cx.quit());
