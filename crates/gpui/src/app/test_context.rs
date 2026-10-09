@@ -1155,6 +1155,15 @@ impl VisualTestContext {
         self.cx.simulate_accessibility_action(self.window, request);
     }
 
+    /// Offers a key equivalent before the native menu and ordinary key-down phases.
+    pub fn simulate_key_equivalent<E: InputEvent>(&mut self, event: E) -> bool {
+        let handled = self
+            .test_window(self.window)
+            .simulate_key_equivalent(event.to_platform_input());
+        self.background_executor.run_until_parked();
+        handled
+    }
+
     /// Returns every window-management request this window received, oldest first.
     pub fn window_requests(&self) -> Vec<TestWindowRequest> {
         self.cx.window_requests(self.window)

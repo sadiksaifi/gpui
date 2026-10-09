@@ -1593,6 +1593,7 @@ pub struct Window {
     mouse_hit_test: HitTest,
     modifiers: Modifiers,
     capslock: Capslock,
+    offering_key_equivalent: bool,
     scale_factor: f32,
     pub(crate) bounds_observers: SingleSubscriberSet<AnyObserver>,
     appearance: WindowAppearance,
@@ -2611,7 +2612,14 @@ impl Window {
             let mut cx = cx.to_async();
             Box::new(move |event| {
                 handle
-                    .update(&mut cx, |_, window, cx| window.dispatch_event(event, cx))
+                    .update(&mut cx, |_, window, cx| {
+                        let offering = window.platform_window.is_offering_key_equivalent();
+                        let outer_offering =
+                            mem::replace(&mut window.offering_key_equivalent, offering);
+                        let result = window.dispatch_event(event, cx);
+                        window.offering_key_equivalent = outer_offering;
+                        result
+                    })
                     .with_context(|| {
                         format!("dispatching input for window {:?}", handle.window_id())
                     })
@@ -2798,6 +2806,7 @@ impl Window {
             mouse_hit_test: HitTest::default(),
             modifiers,
             capslock,
+            offering_key_equivalent: false,
             scale_factor,
             bounds_observers: SingleSubscriberSet::new(),
             appearance,
@@ -4277,6 +4286,12 @@ impl Window {
     /// The current state of the keyboard's capslock
     pub fn capslock(&self) -> Capslock {
         self.capslock
+    }
+
+    /// True while AppKit is offering a key equivalent to view actions, before menu handling.
+    /// Raw terminal input must propagate here so native shortcuts can claim the event.
+    pub fn is_offering_key_equivalent(&self) -> bool {
+        self.offering_key_equivalent
     }
 
     /// Produces a new frame and assigns it to `rendered_frame`. To actually show

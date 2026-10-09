@@ -27,6 +27,8 @@ use std::{
 pub enum TestWindowRequest {
     /// [`crate::Window::minimize_window`] was called.
     Minimize,
+    /// The application requested the native character palette.
+    ShowCharacterPalette,
     /// [`crate::Window::zoom_window`] was called, or the window opened maximized.
     Zoom,
     /// [`crate::Window::start_window_move`] was called.
@@ -100,6 +102,7 @@ pub(crate) struct TestWindowState {
     external_drag_payloads: Vec<ExternalDragPayload>,
     start_external_drag_result: bool,
     bounds_requests: Vec<(Bounds<Pixels>, Option<DisplayId>)>,
+    offering_key_equivalent: bool,
 }
 
 #[derive(Clone)]
@@ -179,6 +182,7 @@ impl TestWindow {
             None => Arc::new(HeadlessAtlas::default()),
         };
         Self(Rc::new(Mutex::new(TestWindowState {
+            offering_key_equivalent: false,
             bounds_requests: Vec::new(),
             a11y_callbacks: None,
             bounds: params.window_bounds.get_bounds(),
@@ -491,6 +495,14 @@ impl TestWindow {
         !result.propagate
     }
 
+    /// Offers a native menu equivalent to the application's view actions.
+    pub fn simulate_key_equivalent(&mut self, event: PlatformInput) -> bool {
+        let previous = std::mem::replace(&mut self.0.lock().offering_key_equivalent, true);
+        let handled = self.simulate_input(event);
+        self.0.lock().offering_key_equivalent = previous;
+        handled
+    }
+
     pub fn external_drag_files(&self) -> Vec<(PathBuf, bool)> {
         self.0
             .lock()
@@ -695,7 +707,14 @@ impl PlatformWindow for TestWindow {
     }
 
     fn show_character_palette(&self) {
-        unimplemented!()
+        self.0
+            .lock()
+            .requests
+            .push(TestWindowRequest::ShowCharacterPalette);
+    }
+
+    fn is_offering_key_equivalent(&self) -> bool {
+        self.0.lock().offering_key_equivalent
     }
 
     fn minimize(&self) {
