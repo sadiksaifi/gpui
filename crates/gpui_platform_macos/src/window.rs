@@ -71,7 +71,7 @@ use std::{
         Arc, Once,
         atomic::{AtomicBool, Ordering},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 mod native_views;
@@ -751,6 +751,9 @@ struct MacWindowState {
     /// window, and the frame driver must then neither restore the callback
     /// nor restart the display link.
     released: bool,
+    /// When frames started and how often the display refreshes, read by the frame waker
+    /// outside the state lock.
+    early_frames: Rc<EarlyFrames>,
     accesskit: Option<AccessKitHost>,
     // The parent window if this window is a sheet (Dialog kind)
     sheet_parent: Option<*mut AnyObject>,
@@ -949,6 +952,9 @@ impl MacWindowState {
             self.stop_display_link();
             return;
         }
+        self.early_frames
+            .refresh_interval
+            .set(screen_refresh_interval(self.native_window()));
         match &mut self.frame_source {
             FrameSource::View(frames) => frames.resume(),
             FrameSource::DisplayLink(frame_source) => {
@@ -1264,6 +1270,7 @@ impl MacWindow {
                     activated_least_once: false,
                     closed: Arc::new(AtomicBool::new(false)),
                     released: false,
+                    early_frames: Rc::new(EarlyFrames::default()),
                     accesskit: None,
                     sheet_parent: None,
                     native_views: native_views::NativeViews::default(),
@@ -2438,9 +2445,35 @@ impl PlatformWindow for MacWindow {
 
     fn frame_waker(&self) -> Option<Rc<dyn Fn()>> {
         let view_link = Rc::downgrade(self.2.as_ref()?);
+        let window_state = Rc::downgrade(&self.0);
+        let (early_frames, executor) = {
+            let state = self.0.lock();
+            (
+                state.early_frames.clone(),
+                state.foreground_executor.clone(),
+            )
+        };
         Some(Rc::new(move || {
-            if let Some(view_link) = view_link.upgrade() {
-                view_link.wake();
+            let Some(view_link) = view_link.upgrade() else {
+                return;
+            };
+            view_link.wake();
+            // A running link would hold this frame until its next tick, although the display
+            // has already shown the last one. Draw on the next main-loop turn instead.
+            if view_link.can_draw_early()
+                && early_frames.is_overdue(Instant::now())
+                && !early_frames.scheduled.replace(true)
+            {
+                let window_state = window_state.clone();
+                let early_frames = early_frames.clone();
+                executor
+                    .spawn(async move {
+                        early_frames.scheduled.set(false);
+                        if let Some(window_state) = window_state.upgrade() {
+                            draw_early_frame(&window_state);
+                        }
+                    })
+                    .detach();
             }
         }))
     }
@@ -3849,6 +3882,10 @@ fn update_window_scale_factor(window_state: &Rc<Mutex<MacWindowState>>) {
 extern "C" fn window_did_change_screen(this: &AnyObject, _: Sel, _: *mut AnyObject) {
     let window_state = unsafe { get_window_state(this) };
     let mut lock = window_state.as_ref().lock();
+    // The new display can refresh at another rate, and a running view link keeps going
+    // without `start_display_link`.
+    let refresh_interval = screen_refresh_interval(lock.native_window());
+    lock.early_frames.refresh_interval.set(refresh_interval);
     if matches!(lock.frame_source, FrameSource::DisplayLink(_)) {
         lock.start_display_link();
     }
@@ -3930,6 +3967,7 @@ extern "C" fn window_did_change_key_status(this: &AnyObject, selector: Sel, _: *
             if let Some(mut callback) = lock.request_frame_callback.take() {
                 lock.renderer.set_presents_with_transaction(true);
                 lock.stop_display_link();
+                lock.early_frames.frame_started();
                 drop(lock);
                 record_frame_activity(FrameActivity::LogicalFrame);
                 callback(RequestFrameOptions {
@@ -4100,6 +4138,91 @@ fn record_frame_activity(activity: FrameActivity) {
     let _ = activity;
 }
 
+const DEFAULT_REFRESH_INTERVAL: Duration = Duration::from_micros(16_667);
+
+/// Lets a frame request draw at once when no frame started within the display's refresh
+/// interval, instead of waiting for the display link's next tick. Shared with the frame
+/// waker, which runs without the window-state lock.
+struct EarlyFrames {
+    /// When the last frame request callback started.
+    last_frame_at: Cell<Option<Instant>>,
+    /// The shortest interval between two refreshes of the window's display.
+    refresh_interval: Cell<Duration>,
+    /// Whether an early frame is already scheduled.
+    scheduled: Cell<bool>,
+}
+
+impl Default for EarlyFrames {
+    fn default() -> Self {
+        Self {
+            last_frame_at: Cell::new(None),
+            refresh_interval: Cell::new(DEFAULT_REFRESH_INTERVAL),
+            scheduled: Cell::new(false),
+        }
+    }
+}
+
+impl EarlyFrames {
+    fn frame_started(&self) {
+        self.last_frame_at.set(Some(Instant::now()));
+    }
+
+    fn is_overdue(&self, now: Instant) -> bool {
+        frame_overdue(self.last_frame_at.get(), now, self.refresh_interval.get())
+    }
+}
+
+/// Whether a frame request should draw on the next main-loop turn instead of waiting for
+/// the display link's next tick: no frame started within the last refresh interval, so
+/// drawing now cannot outpace the display.
+fn frame_overdue(last_frame_at: Option<Instant>, now: Instant, refresh_interval: Duration) -> bool {
+    last_frame_at.is_none_or(|last| now.saturating_duration_since(last) >= refresh_interval)
+}
+
+/// The shortest interval between two refreshes of the display showing `window`.
+fn screen_refresh_interval(window: &NSWindow) -> Duration {
+    let seconds = window
+        .screen()
+        .map_or(0.0, |screen| screen.minimumRefreshInterval());
+    if seconds.is_finite() && seconds > 0.0 {
+        Duration::from_secs_f64(seconds)
+    } else {
+        DEFAULT_REFRESH_INTERVAL
+    }
+}
+
+/// Draws a frame requested while the display link waits for its next tick, if the window
+/// has not presented since the last tick.
+fn draw_early_frame(window_state: &Rc<Mutex<MacWindowState>>) {
+    let signal_at = PlatformFrameSignal::capture(gpui_scheduler::Instant::now);
+    let mut lock = window_state.lock();
+    if lock.released {
+        return;
+    }
+    let FrameSource::View(frames) = &lock.frame_source else {
+        return;
+    };
+    if !frames.has_pending_wake() || !frames.can_draw_early() {
+        return;
+    }
+    let frames = frames.clone();
+    let Some(mut callback) = lock.request_frame_callback.take() else {
+        return;
+    };
+    lock.early_frames.frame_started();
+    drop(lock);
+    frames.clear_pending_wake();
+    record_frame_activity(FrameActivity::LogicalFrame);
+    callback(RequestFrameOptions {
+        signal_at,
+        signal_source: FrameRequestSource::LocalSchedule,
+        ..Default::default()
+    });
+    if restore_frame_callback(window_state, callback).is_some() {
+        native_views::check_pointer_after_frame(window_state);
+    }
+}
+
 extern "C" fn display_layer(this: &AnyObject, _: Sel, _: *mut AnyObject) {
     let signal_at = PlatformFrameSignal::capture(gpui_scheduler::Instant::now);
     let window_state = unsafe { get_window_state(this) };
@@ -4107,6 +4230,7 @@ extern "C" fn display_layer(this: &AnyObject, _: Sel, _: *mut AnyObject) {
     if let Some(mut callback) = lock.request_frame_callback.take() {
         lock.renderer.set_presents_with_transaction(true);
         lock.stop_display_link();
+        lock.early_frames.frame_started();
         drop(lock);
         record_frame_activity(FrameActivity::LogicalFrame);
         callback(RequestFrameOptions {
@@ -4139,6 +4263,7 @@ extern "C" fn step(view: *mut c_void) {
             (None, FrameRequestSource::NativeCallback),
             |(at, source)| (Some(at), source),
         );
+        lock.early_frames.frame_started();
         drop(lock);
         record_frame_activity(FrameActivity::NativeVsync);
         record_frame_activity(FrameActivity::LogicalFrame);
@@ -4164,6 +4289,7 @@ fn display_link_frame(window_state: &Rc<Mutex<MacWindowState>>) {
     let Some(mut callback) = lock.request_frame_callback.take() else {
         return;
     };
+    lock.early_frames.frame_started();
     drop(lock);
     frames.begin_frame();
     record_frame_activity(FrameActivity::LogicalFrame);
@@ -4196,6 +4322,7 @@ fn draw_after_input(this: &AnyObject) {
     let Some(mut callback) = lock.request_frame_callback.take() else {
         return;
     };
+    lock.early_frames.frame_started();
     drop(lock);
     view_link.clear_pending_wake();
     record_frame_activity(FrameActivity::LogicalFrame);
@@ -4973,5 +5100,25 @@ mod tests {
                 .expect("test screen description ivar")
                 .load::<*mut AnyObject>(screen)
         }
+    }
+
+    #[test]
+    fn frames_draw_immediately_only_after_a_refresh_interval_without_one() {
+        use std::time::{Duration, Instant};
+        let interval = Duration::from_micros(8_333);
+        let now = Instant::now();
+        assert!(super::frame_overdue(None, now, interval));
+        assert!(super::frame_overdue(Some(now - interval), now, interval));
+        assert!(super::frame_overdue(
+            Some(now - interval * 3),
+            now,
+            interval
+        ));
+        assert!(!super::frame_overdue(
+            Some(now - interval / 2),
+            now,
+            interval
+        ));
+        assert!(!super::frame_overdue(Some(now), now, interval));
     }
 }
