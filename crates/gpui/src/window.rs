@@ -2807,6 +2807,14 @@ impl Window {
         self.rendered_frame.scene.polychrome_sprites.clone()
     }
 
+    /// Returns the cursor style the most recently rendered frame requests at the mouse position,
+    /// which the platform shows while the mouse hovers the window. `None` means no element
+    /// requested one there, and the platform then shows the arrow.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn requested_cursor_style(&self) -> Option<CursorStyle> {
+        self.rendered_frame.cursor_style(self)
+    }
+
     /// Set the content size of the window.
     pub fn resize(&mut self, size: Size<Pixels>) {
         self.platform_window.resize(size);
@@ -10699,6 +10707,42 @@ mod tests {
             cx.window_bounds_requests(handle.into()),
             vec![(bounds, Some(display_id))]
         );
+    }
+
+    #[gpui::test]
+    fn requested_cursor_style_resolves_the_rendered_frame_at_the_mouse(cx: &mut TestAppContext) {
+        struct CursorView;
+
+        impl Render for CursorView {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div().size_full().child(
+                    div()
+                        .w(px(40.0))
+                        .h(px(40.0))
+                        .cursor(crate::CursorStyle::IBeam)
+                        .child(
+                            div()
+                                .w(px(20.0))
+                                .h(px(20.0))
+                                .cursor(crate::CursorStyle::PointingHand),
+                        ),
+                )
+            }
+        }
+
+        let (_, cx) = cx.add_window_view(|_, _| CursorView);
+        let mut requested_at = |x: f32, y: f32| {
+            cx.simulate_mouse_move(point(px(x), px(y)), None, crate::Modifiers::none());
+            cx.update(|window, _| window.requested_cursor_style())
+        };
+
+        // The element painted last under the mouse decides, so a child overrides its parent.
+        assert_eq!(
+            requested_at(10.0, 10.0),
+            Some(crate::CursorStyle::PointingHand)
+        );
+        assert_eq!(requested_at(30.0, 30.0), Some(crate::CursorStyle::IBeam));
+        assert_eq!(requested_at(100.0, 100.0), None);
     }
 }
 
