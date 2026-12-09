@@ -7090,10 +7090,13 @@ impl Window {
             // events instead of mouse events, so without this a drop after a key press would
             // find nothing hovered.
             PlatformInput::FileDrop(
-                FileDropEvent::Entered { .. }
-                | FileDropEvent::Pending { .. }
-                | FileDropEvent::Submit { .. },
+                FileDropEvent::Entered { .. } | FileDropEvent::Submit { .. },
             ) => InputModality::Mouse,
+            // X11 reports drag motion before it knows whether the drag carries files, so only an
+            // established file drag counts.
+            PlatformInput::FileDrop(FileDropEvent::Pending { .. }) if cx.active_drag.is_some() => {
+                InputModality::Mouse
+            }
             PlatformInput::Touch(_) => InputModality::Touch,
             PlatformInput::KeyUp(_)
             | PlatformInput::ModifiersChanged(_)
@@ -7104,9 +7107,9 @@ impl Window {
             | PlatformInput::LongPress(_)
             | PlatformInput::TouchDrag(_)
             | PlatformInput::BackGesture(_)
-            | PlatformInput::FileDrop(FileDropEvent::Exited | FileDropEvent::Ended) => {
-                self.last_input_modality
-            }
+            | PlatformInput::FileDrop(
+                FileDropEvent::Pending { .. } | FileDropEvent::Exited | FileDropEvent::Ended,
+            ) => self.last_input_modality,
         };
         if self.last_input_modality != old_modality {
             self.refresh();
@@ -7116,6 +7119,7 @@ impl Window {
         cx.propagate_event = true;
         // Handlers may set this to true by calling `prevent_default`.
         self.default_prevented = false;
+        let mut drag_left_window = false;
 
         let event = match event {
             // Track the mouse position with our own state, since accessing the platform
@@ -7197,6 +7201,9 @@ impl Window {
                     })
                 }
                 FileDropEvent::Exited => {
+                    // A drop also ends with `Exited` on macOS, but the drop has already ended the
+                    // drag and the pointer is still over the window.
+                    drag_left_window = cx.active_drag.is_some();
                     if !cx.hand_restored_drag_to_platform(self.handle.window_id()) {
                         cx.active_drag.take();
                     }
@@ -7238,6 +7245,12 @@ impl Window {
             self.dispatch_key_event(any_key_event, cx);
         } else if let Some(touch_event) = event.touch_event() {
             self.dispatch_touch_event(touch_event, cx);
+        }
+        if drag_left_window {
+            // Exit listeners have seen the last position inside the window. The platform reports
+            // none outside it, so move the pointer off every hitbox until it reports one again.
+            self.mouse_position = point(px(-1.), px(-1.));
+            self.mouse_hit_test = HitTest::default();
         }
         if let PlatformInput::LongPress(long_press) = &event {
             match long_press.phase {
@@ -11309,6 +11322,115 @@ mod tests {
         assert_eq!(
             cx.test_window(failed.window).external_drag_files(),
             [(failed_path, true)]
+        );
+    }
+
+    /// Records whether its hitbox is hovered each time it paints, as hover styles see it.
+    struct HoverProbeView(Rc<Cell<Option<bool>>>);
+
+    impl Render for HoverProbeView {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let painted_hover = self.0.clone();
+            div().size_full().child(
+                canvas(
+                    |bounds, window, _| window.insert_hitbox(bounds, crate::HitboxBehavior::Normal),
+                    move |_, hitbox, window, _| painted_hover.set(Some(hitbox.is_hovered(window))),
+                )
+                .size_full(),
+            )
+        }
+    }
+
+    #[gpui::test]
+    fn file_drag_exit_leaves_nothing_hovered(cx: &mut TestAppContext) {
+        let painted_hover = Rc::new(Cell::new(None));
+        let window: AnyWindowHandle = cx
+            .add_window({
+                let painted_hover = painted_hover.clone();
+                move |_, _| HoverProbeView(painted_hover)
+            })
+            .into();
+        let position = point(px(30.), px(30.));
+        let enter = |window: &mut Window, cx: &mut crate::App| {
+            window.dispatch_event(
+                FileDropEvent::Entered {
+                    position,
+                    paths: ExternalPaths([PathBuf::from("/tmp/dragged")].into_iter().collect()),
+                }
+                .to_platform_input(),
+                cx,
+            );
+            window.draw(cx).clear(cx);
+        };
+
+        cx.update_window(window, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            window.dispatch_event(
+                KeyDownEvent {
+                    keystroke: Keystroke::parse("a").expect("valid keystroke"),
+                    is_held: false,
+                    prefer_character_input: false,
+                }
+                .to_platform_input(),
+                cx,
+            );
+            enter(window, cx);
+        })
+        .expect("drag enters the window");
+        assert_eq!(
+            painted_hover.get(),
+            Some(true),
+            "drag over hovers the probe"
+        );
+
+        cx.update_window(window, |_, window, cx| {
+            window.dispatch_event(FileDropEvent::Exited.to_platform_input(), cx);
+            window.draw(cx).clear(cx);
+        })
+        .expect("drag exits the window");
+        assert_eq!(
+            painted_hover.get(),
+            Some(false),
+            "nothing is hovered once the drag leaves"
+        );
+
+        // macOS concludes a drop with `Exited` while the pointer is still over the window.
+        cx.update_window(window, |_, window, cx| {
+            enter(window, cx);
+            window.dispatch_event(FileDropEvent::Submit { position }.to_platform_input(), cx);
+            window.dispatch_event(FileDropEvent::Exited.to_platform_input(), cx);
+            window.draw(cx).clear(cx);
+        })
+        .expect("drop into the window");
+        assert_eq!(
+            painted_hover.get(),
+            Some(true),
+            "a drop keeps the pointer over the window"
+        );
+
+        // X11 reports drag motion and exit for a drag that never offered files.
+        let still_keyboard = cx
+            .update_window(window, |_, window, cx| {
+                window.dispatch_event(
+                    KeyDownEvent {
+                        keystroke: Keystroke::parse("a").expect("valid keystroke"),
+                        is_held: false,
+                        prefer_character_input: false,
+                    }
+                    .to_platform_input(),
+                    cx,
+                );
+                window.dispatch_event(FileDropEvent::Pending { position }.to_platform_input(), cx);
+                window.dispatch_event(FileDropEvent::Exited.to_platform_input(), cx);
+                window.draw(cx).clear(cx);
+                window.last_input_was_keyboard()
+            })
+            .expect("unsupported drag crosses the window");
+        assert!(still_keyboard, "a drag without files is not mouse input");
+        assert_eq!(
+            painted_hover.get(),
+            Some(false),
+            "a drag without files leaves nothing hovered"
         );
     }
 
