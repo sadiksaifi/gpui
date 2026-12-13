@@ -67,6 +67,23 @@ impl KeyBinding {
         )
     }
 
+    /// Constructs a keybinding from keystrokes the caller has already resolved, such as one a
+    /// native keyboard layout reports with Shift consumed, which no spelling parses to.
+    pub fn from_keystrokes(
+        keystrokes: impl IntoIterator<Item = KeybindingKeystroke>,
+        action: Box<dyn Action>,
+        context_predicate: Option<Rc<KeyBindingContextPredicate>>,
+        action_input: Option<SharedString>,
+    ) -> Self {
+        Self {
+            keystrokes: keystrokes.into_iter().collect(),
+            action,
+            context_predicate,
+            meta: None,
+            action_input,
+        }
+    }
+
     fn load_internal<'a>(
         keystrokes: &'a str,
         action: Box<dyn Action>,
