@@ -209,6 +209,14 @@ debug = "full"
 [profile.dbg.build-override]
 debug = "full"
 
+# SpaceTerm's AccessKit fork, rebased onto the releases this workspace resolves.
+[patch.crates-io]
+accesskit = { git = "https://github.com/sadiksaifi/accesskit", rev = "6cd2324ac683c5cb329e62378183daf2a8f7e1bc" }
+accesskit_consumer = { git = "https://github.com/sadiksaifi/accesskit", rev = "6cd2324ac683c5cb329e62378183daf2a8f7e1bc" }
+accesskit_atspi_common = { git = "https://github.com/sadiksaifi/accesskit", rev = "6cd2324ac683c5cb329e62378183daf2a8f7e1bc" }
+accesskit_macos = { git = "https://github.com/sadiksaifi/accesskit", rev = "6cd2324ac683c5cb329e62378183daf2a8f7e1bc" }
+accesskit_unix = { git = "https://github.com/sadiksaifi/accesskit", rev = "6cd2324ac683c5cb329e62378183daf2a8f7e1bc" }
+
 [profile.release]
 debug = "limited"
 lto = "thin"

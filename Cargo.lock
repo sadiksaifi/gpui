@@ -5,8 +5,7 @@ version = 4
 [[package]]
 name = "accesskit"
 version = "0.25.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4e883d1d28c5fd5568c79ed2d2bd48d9f2fd3945c8974ed0f53690ceddb051be"
+source = "git+https://github.com/sadiksaifi/accesskit?rev=6cd2324ac683c5cb329e62378183daf2a8f7e1bc#6cd2324ac683c5cb329e62378183daf2a8f7e1bc"
 dependencies = [
  "enumn",
  "uuid",
@@ -15,8 +14,7 @@ dependencies = [
 [[package]]
 name = "accesskit_atspi_common"
 version = "0.21.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "49d8189d4f4ea662799d2ecfc5274643d6c00ae0537f3b117e59cb71674ebb0a"
+source = "git+https://github.com/sadiksaifi/accesskit?rev=6cd2324ac683c5cb329e62378183daf2a8f7e1bc#6cd2324ac683c5cb329e62378183daf2a8f7e1bc"
 dependencies = [
  "accesskit",
  "accesskit_consumer",
@@ -29,8 +27,7 @@ dependencies = [
 [[package]]
 name = "accesskit_consumer"
 version = "0.39.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d3c24cf7f7bebc256ccf27aa3a1e41a3bac8c3ceb8f6a6a61ec987f9f0fca43d"
+source = "git+https://github.com/sadiksaifi/accesskit?rev=6cd2324ac683c5cb329e62378183daf2a8f7e1bc#6cd2324ac683c5cb329e62378183daf2a8f7e1bc"
 dependencies = [
  "accesskit",
  "hashbrown 0.17.2",
@@ -39,8 +36,7 @@ dependencies = [
 [[package]]
 name = "accesskit_macos"
 version = "0.27.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1b39619ee890fc2143aea1eb3463c27a7bbf345c8d26d3e95ccb7493f1fa70e8"
+source = "git+https://github.com/sadiksaifi/accesskit?rev=6cd2324ac683c5cb329e62378183daf2a8f7e1bc#6cd2324ac683c5cb329e62378183daf2a8f7e1bc"
 dependencies = [
  "accesskit",
  "accesskit_consumer",
@@ -53,8 +49,7 @@ dependencies = [
 [[package]]
 name = "accesskit_unix"
 version = "0.24.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f3306042385f495780540ed0689c8caf3b976b13a6caccda93be9b745417060e"
+source = "git+https://github.com/sadiksaifi/accesskit?rev=6cd2324ac683c5cb329e62378183daf2a8f7e1bc#6cd2324ac683c5cb329e62378183daf2a8f7e1bc"
 dependencies = [
  "accesskit",
  "accesskit_atspi_common",
