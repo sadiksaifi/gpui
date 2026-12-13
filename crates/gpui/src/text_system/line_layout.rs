@@ -106,6 +106,11 @@ impl ShapedGlyphs {
         }
     }
 
+    /// The number of glyphs this sequence can hold without reallocating.
+    pub fn capacity(&self) -> usize {
+        self.glyphs.capacity()
+    }
+
     /// Recover the glyph buffer for edits that may change its order.
     pub fn into_vec(self) -> Vec<ShapedGlyph> {
         self.glyphs
@@ -1075,6 +1080,25 @@ impl AsCacheKeyRef for CacheKeyRef<'_> {
 mod tests {
     use super::*;
     use crate::{GlyphId, NoopTextSystem, TextRun, TextSystem, WindowTextSystem, font};
+
+    #[test]
+    fn shaped_glyphs_report_their_allocated_capacity() {
+        let mut glyphs = ShapedGlyphs::with_capacity(32);
+        assert!(glyphs.capacity() >= 32);
+        glyphs.push(ShapedGlyph {
+            id: GlyphId(1),
+            position: point(px(0.), px(0.)),
+            index: 0,
+            is_emoji: false,
+        });
+        assert_eq!(glyphs.len(), 1);
+        assert!(glyphs.capacity() >= 32);
+
+        let buffer = Vec::with_capacity(48);
+        let reused = ShapedGlyphs::from_vec(buffer);
+        assert!(reused.is_empty());
+        assert!(reused.capacity() >= 48);
+    }
 
     #[test]
     fn shape_line_shares_its_text_with_the_layout_cache() {
