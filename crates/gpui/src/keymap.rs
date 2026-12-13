@@ -341,7 +341,7 @@ impl Keymap {
 mod tests {
     use super::*;
     use crate as gpui;
-    use gpui::{NoAction, Unbind};
+    use gpui::{KeybindingKeystroke, Modifiers, NoAction, Unbind};
 
     actions!(
         test_only,
@@ -387,6 +387,36 @@ mod tests {
             ),
             Some(1)
         );
+    }
+
+    #[test]
+    fn a_binding_from_exact_keystrokes_matches_uppercase_ascii_with_shift_consumed() {
+        // A layout such as Turkish reports Shift-Cmd-ı as Cmd-I: Shift is consumed.
+        let typed = Keystroke {
+            modifiers: Modifiers::command(),
+            key: "I".into(),
+            key_char: None,
+        };
+        let parsed = KeyBinding::new("cmd-I", ActionAlpha {}, None);
+        let exact = KeyBinding::from_keystrokes(
+            [KeybindingKeystroke::from_keystroke(typed.clone())],
+            Box::new(ActionAlpha {}),
+            None,
+            None,
+        );
+
+        assert_eq!(parsed.match_keystrokes(std::slice::from_ref(&typed)), None);
+        assert_eq!(
+            exact.match_keystrokes(std::slice::from_ref(&typed)),
+            Some(false)
+        );
+
+        let mut keymap = Keymap::default();
+        keymap.add_bindings([exact]);
+        let (result, pending) = keymap.bindings_for_input(&[typed], &[]);
+        assert!(!pending);
+        assert_eq!(result.len(), 1);
+        assert!(result[0].action.partial_eq(&ActionAlpha {}));
     }
 
     #[test]
