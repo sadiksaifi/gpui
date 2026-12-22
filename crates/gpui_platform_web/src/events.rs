@@ -167,7 +167,6 @@ impl WebWindowInner {
             self.register_composition_end(),
             self.register_focus(),
             self.register_blur(),
-            self.register_pointer_enter(),
         ];
         handles.extend(self.register_selection_change());
         handles.extend(self.register_visibility_change());
@@ -564,7 +563,6 @@ impl WebWindowInner {
         self.dispatch_input(PlatformInput::KeyDown(KeyDownEvent {
             keystroke: keystroke.clone(),
             is_held: false,
-            prefer_character_input: false,
         }));
         self.dispatch_input(PlatformInput::KeyUp(KeyUpEvent { keystroke }));
     }
@@ -636,7 +634,6 @@ impl WebWindowInner {
                 let mut current_state = this.state.borrow_mut();
                 current_state.mouse_position = position;
                 current_state.modifiers = modifiers;
-                current_state.is_hovered = false;
             }
 
             this.dispatch_input(PlatformInput::MouseExited(MouseExitEvent {
@@ -644,11 +641,6 @@ impl WebWindowInner {
                 pressed_button: current_pressed,
                 modifiers,
             }));
-
-            this.with_callback(
-                |callbacks| &mut callbacks.hover_status_change,
-                |callback| callback(false),
-            );
         })
     }
 
@@ -758,11 +750,8 @@ impl WebWindowInner {
                 key_char: key_char.clone(),
             };
 
-            let result = this.dispatch_input(PlatformInput::KeyDown(KeyDownEvent {
-                keystroke,
-                is_held,
-                prefer_character_input: false,
-            }));
+            let result =
+                this.dispatch_input(PlatformInput::KeyDown(KeyDownEvent { keystroke, is_held }));
 
             if let Some(result) = result {
                 if !result.propagate {
@@ -1213,20 +1202,6 @@ impl WebWindowInner {
                 this.refresh_active_status();
             },
         )
-    }
-
-    fn register_pointer_enter(self: &Rc<Self>) -> EventListenerHandle {
-        let this = Rc::clone(self);
-        self.listen("pointerenter", move |_event: JsValue| {
-            {
-                let mut state = this.state.borrow_mut();
-                state.is_hovered = true;
-            }
-            this.with_callback(
-                |callbacks| &mut callbacks.hover_status_change,
-                |callback| callback(true),
-            );
-        })
     }
 }
 

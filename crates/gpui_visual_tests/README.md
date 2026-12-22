@@ -26,14 +26,8 @@ each of which may repeat, and choose the directory with `--out DIR`.
 The Visual workflow (`.github/workflows/visual.yml`) runs once a day on `main`, not on pull
 requests or the merge queue. It runs this crate's tests, renders the catalog on macOS, and
 uploads the images as a `visual-scenes-macOS` artifact. Then
-`compare_scenes` compares them with a baseline in two ways:
-
-- Each platform's images with the same platform's baseline images. Rendering is deterministic,
-  so any pixel that changed by more than 2 in a channel fails.
-- Each pair of platforms with each other. Platforms antialias text differently, so their images
-  never match. Instead, the share of pixels that differ between two platforms by more than 32 in
-  a channel is compared with the same share in the baseline, and fails when it grew by more
-  than 0.1% of the image: a change that made the platforms less alike.
+`compare_scenes` compares each platform's images with the same platform's baseline images.
+Rendering is deterministic, so any pixel that changed by more than 2 in a channel fails.
 
 New and removed images are reported without failing. The job summary lists every difference
 along with each platform's commit and runner image, since a runner image update can change

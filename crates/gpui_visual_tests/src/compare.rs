@@ -3,14 +3,8 @@
 //!
 //! A *render set* is a directory of images and the [`Manifest`] `render_scenes` wrote for them.
 //! [`compare_render_sets`] compares the render sets of several platforms with the baseline sets
-//! of the same platforms in two ways:
-//!
-//! - Each platform's images with the same platform's baseline images. Rendering is
-//!   deterministic, so any pixel that changed by more than [`Thresholds::same_platform`] fails.
-//! - Each pair of platforms with each other. Platforms antialias text differently, so their
-//!   images never match. Instead, the share of pixels that differ between the two platforms is
-//!   compared with the same share in the baseline, and fails when it grew by more than
-//!   [`Thresholds::cross_platform_margin`]: a change that made the platforms less alike.
+//! of the same platforms. Rendering is deterministic, so any pixel that changed by more than
+//! [`Thresholds::same_platform`] fails.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -34,21 +28,10 @@ pub struct ChannelTolerance(pub u8);
 pub struct PixelDifference {
     /// Pixels in which some channel differs by more than the tolerance.
     pub differing_pixels: u64,
-    pub total_pixels: u64,
     /// The largest difference of any channel among the differing pixels.
     pub max_channel_difference: u8,
     /// The differing pixels in magenta over a dimmed copy of the expected image.
     pub image: RgbaImage,
-}
-
-impl PixelDifference {
-    /// The share of pixels that differ, from 0 to 1.
-    pub fn share(&self) -> f64 {
-        if self.total_pixels == 0 {
-            return 0.;
-        }
-        self.differing_pixels as f64 / self.total_pixels as f64
-    }
 }
 
 /// The result of comparing two images.
@@ -99,7 +82,6 @@ pub fn compare_images(
     }
     Comparison::SameSize(PixelDifference {
         differing_pixels,
-        total_pixels: u64::from(expected.width()) * u64::from(expected.height()),
         max_channel_difference,
         image,
     })
@@ -110,19 +92,12 @@ pub fn compare_images(
 pub struct Thresholds {
     /// How much a channel may change from the same platform's baseline.
     pub same_platform: ChannelTolerance,
-    /// How much a channel may differ between two platforms before the pixel counts as different.
-    pub cross_platform: ChannelTolerance,
-    /// How much the share of pixels that differ between two platforms may grow from the
-    /// baseline's share, as a fraction of the image.
-    pub cross_platform_margin: f64,
 }
 
 impl Default for Thresholds {
     fn default() -> Self {
         Self {
             same_platform: ChannelTolerance(2),
-            cross_platform: ChannelTolerance(32),
-            cross_platform_margin: 0.001,
         }
     }
 }
@@ -249,21 +224,6 @@ pub enum Finding {
         platform: PlatformName,
         file: String,
     },
-    /// Two platforms' images differ in more pixels than in the baseline.
-    PlatformsDiverged {
-        platforms: (PlatformName, PlatformName),
-        file: String,
-        baseline_share: f64,
-        current_share: f64,
-        images: Vec<PathBuf>,
-    },
-    /// Two platforms' images differ in fewer pixels than in the baseline.
-    PlatformsConverged {
-        platforms: (PlatformName, PlatformName),
-        file: String,
-        baseline_share: f64,
-        current_share: f64,
-    },
 }
 
 impl Finding {
@@ -272,18 +232,15 @@ impl Finding {
         match self {
             Finding::PlatformMissing { .. }
             | Finding::ImageChanged { .. }
-            | Finding::ImageResized { .. }
-            | Finding::PlatformsDiverged { .. } => true,
+            | Finding::ImageResized { .. } => true,
             Finding::PlatformAdded { .. }
             | Finding::ImageAdded { .. }
-            | Finding::ImageRemoved { .. }
-            | Finding::PlatformsConverged { .. } => false,
+            | Finding::ImageRemoved { .. } => false,
         }
     }
 
-    /// The platforms, the image and what happened to it, for a table row.
+    /// The platform, the image and what happened to it, for a table row.
     fn columns(&self) -> (String, String, String) {
-        let percent = |share: f64| format!("{:.2}%", share * 100.);
         match self {
             Finding::PlatformMissing { platform } => {
                 (platform.to_string(), String::new(), "no images".into())
@@ -328,35 +285,6 @@ impl Finding {
                 platform.to_string(),
                 file.clone(),
                 "no longer rendered".into(),
-            ),
-            Finding::PlatformsDiverged {
-                platforms: (first, second),
-                file,
-                baseline_share,
-                current_share,
-                images: _,
-            } => (
-                format!("{first}, {second}"),
-                file.clone(),
-                format!(
-                    "differ in {} of pixels, up from {}",
-                    percent(*current_share),
-                    percent(*baseline_share)
-                ),
-            ),
-            Finding::PlatformsConverged {
-                platforms: (first, second),
-                file,
-                baseline_share,
-                current_share,
-            } => (
-                format!("{first}, {second}"),
-                file.clone(),
-                format!(
-                    "differ in {} of pixels, down from {}",
-                    percent(*current_share),
-                    percent(*baseline_share)
-                ),
             ),
         }
     }
@@ -449,12 +377,12 @@ impl Report {
             }
             writeln!(
                 markdown,
-                "\n### {title}\n\n| Platforms | Image | |\n|---|---|---|"
+                "\n### {title}\n\n| Platform | Image | |\n|---|---|---|"
             )
             .ok();
             for finding in findings.iter().take(MARKDOWN_ROWS) {
-                let (platforms, file, description) = finding.columns();
-                writeln!(markdown, "| {platforms} | {file} | {description} |").ok();
+                let (platform, file, description) = finding.columns();
+                writeln!(markdown, "| {platform} | {file} | {description} |").ok();
             }
             if findings.len() > MARKDOWN_ROWS {
                 writeln!(
@@ -506,23 +434,6 @@ pub fn compare_render_sets(
             thresholds,
             &mut findings,
         )?;
-    }
-
-    let platforms: Vec<&PlatformName> = current_sets
-        .keys()
-        .filter(|platform| baseline_sets.contains_key(*platform))
-        .collect();
-    for (index, first) in platforms.iter().enumerate() {
-        for second in &platforms[index + 1..] {
-            compare_platforms(
-                (first, second),
-                (&baseline_sets[*first], &baseline_sets[*second]),
-                (&current_sets[*first], &current_sets[*second]),
-                out,
-                thresholds,
-                &mut findings,
-            )?;
-        }
     }
 
     Ok(Report {
@@ -609,84 +520,11 @@ fn compare_platform(
     Ok(())
 }
 
-/// Compares how much two platforms' images differ now with how much they differed in the
-/// baseline.
-fn compare_platforms(
-    (first, second): (&PlatformName, &PlatformName),
-    (first_baseline, second_baseline): (&RenderSet, &RenderSet),
-    (first_current, second_current): (&RenderSet, &RenderSet),
-    out: &Path,
-    thresholds: Thresholds,
-    findings: &mut Vec<Finding>,
-) -> Result<()> {
-    let baseline_files: BTreeSet<&str> = first_baseline
-        .files()
-        .intersection(&second_baseline.files())
-        .copied()
-        .collect();
-    let files: BTreeSet<&str> = first_current
-        .files()
-        .intersection(&second_current.files())
-        .copied()
-        .filter(|file| baseline_files.contains(file))
-        .collect();
-    let directory = PathBuf::from(format!("{first}-{second}"));
-    for file in files {
-        let first_image = first_current.image(file)?;
-        let second_image = second_current.image(file)?;
-        let current = compare_images(&first_image, &second_image, thresholds.cross_platform);
-        let baseline = compare_images(
-            &first_baseline.image(file)?,
-            &second_baseline.image(file)?,
-            thresholds.cross_platform,
-        );
-        let current_share = share(&current);
-        let baseline_share = share(&baseline);
-        let platforms = (first.clone(), second.clone());
-        if current_share > baseline_share + thresholds.cross_platform_margin {
-            let mut images: Vec<(&str, &RgbaImage)> = vec![
-                (first.0.as_str(), &first_image),
-                (second.0.as_str(), &second_image),
-            ];
-            if let Comparison::SameSize(difference) = &current {
-                images.push(("difference", &difference.image));
-            }
-            if let Comparison::SameSize(difference) = &baseline {
-                images.push(("baseline-difference", &difference.image));
-            }
-            let images = save_images(out, &directory, file, &images)?;
-            findings.push(Finding::PlatformsDiverged {
-                platforms,
-                file: file.to_string(),
-                baseline_share,
-                current_share,
-                images,
-            });
-        } else if current_share < baseline_share - thresholds.cross_platform_margin {
-            findings.push(Finding::PlatformsConverged {
-                platforms,
-                file: file.to_string(),
-                baseline_share,
-                current_share,
-            });
-        }
-    }
-    Ok(())
-}
-
 /// `count` and `noun`, with `noun` in the plural unless `count` is 1.
 fn counted(count: u64, noun: &str) -> String {
     match count {
         1 => format!("1 {noun}"),
         _ => format!("{count} {noun}s"),
-    }
-}
-
-/// The share of differing pixels, counting images of different sizes as entirely different.
-fn share(comparison: &Comparison) -> f64 {
-    match comparison {
-        Comparison::DifferentSizes { .. } => 1.,
-        Comparison::SameSize(difference) => difference.share(),
     }
 }
 

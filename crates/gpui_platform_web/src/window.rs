@@ -24,7 +24,6 @@ pub(crate) struct WebWindowCallbacks {
     pub(crate) input: Option<Box<dyn FnMut(PlatformInput) -> DispatchEventResult>>,
     pub(crate) active_status_change: Option<Box<dyn FnMut(bool)>>,
     pub(crate) visibility_change: Option<Box<dyn FnMut(WindowVisibility)>>,
-    pub(crate) hover_status_change: Option<Box<dyn FnMut(bool)>>,
     pub(crate) resize: Option<Box<dyn FnMut(Size<Pixels>, f32)>>,
     pub(crate) visual_viewport_changed: Option<Box<dyn FnMut()>>,
     pub(crate) moved: Option<Box<dyn FnMut()>>,
@@ -44,7 +43,6 @@ pub(crate) struct WebWindowMutableState {
     pub(crate) is_fullscreen: bool,
     pub(crate) is_active: bool,
     pub(crate) visibility: WindowVisibility,
-    pub(crate) is_hovered: bool,
     pub(crate) mouse_position: Point<Pixels>,
     pub(crate) modifiers: Modifiers,
     pub(crate) capslock: Capslock,
@@ -196,7 +194,6 @@ impl WebWindow {
             is_fullscreen: false,
             is_active: document_is_active(&browser_window),
             visibility: document_visibility(&browser_window),
-            is_hovered: false,
             mouse_position: Point::default(),
             modifiers: Modifiers::default(),
             capslock: Capslock::default(),
@@ -887,10 +884,6 @@ impl PlatformWindow for WebWindow {
         self.inner.state.borrow().visibility
     }
 
-    fn is_hovered(&self) -> bool {
-        self.inner.state.borrow().is_hovered
-    }
-
     fn background_appearance(&self) -> WindowBackgroundAppearance {
         self.inner.state.borrow().background_appearance
     }
@@ -964,10 +957,6 @@ impl PlatformWindow for WebWindow {
 
     fn on_visibility_change(&self, callback: Box<dyn FnMut(WindowVisibility)>) {
         self.inner.callbacks.borrow_mut().visibility_change = Some(callback);
-    }
-
-    fn on_hover_status_change(&self, callback: Box<dyn FnMut(bool)>) {
-        self.inner.callbacks.borrow_mut().hover_status_change = Some(callback);
     }
 
     fn on_resize(&self, callback: Box<dyn FnMut(Size<Pixels>, f32)>) {

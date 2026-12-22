@@ -5848,7 +5848,6 @@ mod tests {
                 KeyDownEvent {
                     keystroke,
                     is_held: false,
-                    prefer_character_input: false,
                 }
                 .to_platform_input(),
                 cx,
@@ -5891,7 +5890,6 @@ mod tests {
                     KeyDownEvent {
                         keystroke: Keystroke::parse("a").expect("valid keystroke"),
                         is_held,
-                        prefer_character_input: false,
                     }
                     .to_platform_input(),
                     cx,

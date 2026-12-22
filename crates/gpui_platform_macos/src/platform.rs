@@ -12,10 +12,10 @@ use dispatch2::DispatchQueue;
 use futures::channel::oneshot;
 use gpui::{
     Action, ActivationPolicy, ActivityGuard, AnyWindowHandle, ClipboardItem, CursorStyle,
-    ForegroundExecutor, GraphicalEnvironment, KeyContext, Keymap, Menu, MenuItem, OsMenu,
-    OwnedMenu, PathPromptOptions, Platform, PlatformDisplay, PlatformKeyboardLayout,
-    PlatformKeyboardMapper, PlatformTextSystem, PlatformWindow, PowerMode, Result, SystemMenuType,
-    Task, ThermalState, WindowAppearance, WindowParams, WindowingRequest,
+    ForegroundExecutor, KeyContext, Keymap, Menu, MenuItem, OsMenu, OwnedMenu, PathPromptOptions,
+    Platform, PlatformDisplay, PlatformKeyboardLayout, PlatformKeyboardMapper, PlatformTextSystem,
+    PlatformWindow, PowerMode, Result, SystemMenuType, Task, ThermalState, WindowAppearance,
+    WindowParams, WindowingRequest,
 };
 use gpui_platform_apple::{
     keychain,
@@ -198,10 +198,10 @@ pub(crate) struct MacPlatformState {
 
 /// The activation policy that stands for a windowing mode: an app is headless while it has no
 /// Dock icon or menu bar.
-fn activation_policy_for(request: &WindowingRequest) -> ActivationPolicy {
+fn activation_policy_for(request: WindowingRequest) -> ActivationPolicy {
     match request {
         WindowingRequest::Headless => ActivationPolicy::Accessory,
-        WindowingRequest::Windowed(_) => ActivationPolicy::Regular,
+        WindowingRequest::Windowed => ActivationPolicy::Regular,
     }
 }
 
@@ -658,7 +658,7 @@ impl Platform for MacPlatform {
     }
 
     fn set_initial_windowing(&self, request: WindowingRequest) {
-        self.set_activation_policy(activation_policy_for(&request));
+        self.set_activation_policy(activation_policy_for(request));
     }
 
     fn request_windowing(&self, request: WindowingRequest) -> Task<Result<()>> {
@@ -668,11 +668,11 @@ impl Platform for MacPlatform {
                 "a platform created headless has no application to switch windowing modes"
             )));
         }
-        let policy = activation_policy_for(&request);
+        let policy = activation_policy_for(request);
         if state.activation_policy == policy {
             return Task::ready(Err(match request {
                 WindowingRequest::Headless => anyhow!("already headless"),
-                WindowingRequest::Windowed(_) => anyhow!("already windowed"),
+                WindowingRequest::Windowed => anyhow!("already windowed"),
             }));
         }
         drop(state);
@@ -680,10 +680,9 @@ impl Platform for MacPlatform {
         Task::ready(Ok(()))
     }
 
-    fn graphical_environment(&self) -> Option<GraphicalEnvironment> {
+    fn is_headless(&self) -> bool {
         let state = self.0.lock();
-        (!state.headless && state.activation_policy == ActivationPolicy::Regular)
-            .then(GraphicalEnvironment::detect)
+        state.headless || state.activation_policy != ActivationPolicy::Regular
     }
 
     fn hide(&self) {
