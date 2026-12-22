@@ -16,7 +16,7 @@ The root `[patch.crates-io]` replaces three AccessKit packages (`accesskit`, `ac
 
 ## Monthly rebase
 
-1. Fetch upstream with `git fetch upstream` and rebase `spaceterm` with `git rebase upstream/main`. When the rebase conflicts on a Linux or Windows file this fork removed, delete the file again with `git rm`. Then delete any new file, crate, feature, dependency, CI job or `cfg` branch that upstream added only for those platforms.
+1. Fetch upstream with `git fetch upstream` and rebase `spaceterm` with `git rebase upstream/main`. When the rebase conflicts on a Linux or Windows file this fork removed, delete the file again with `git rm`. Then delete any new file, crate, feature, dependency, CI job or `cfg` branch that upstream added only for those platforms. Once, at the next rebase, also drop the older fork commits that touch only the removed platform code.
 2. Run the validation below.
 3. Push the rebased branch with `git push --force-with-lease origin spaceterm`.
 4. In SpaceTerm, run `mise run gpui:bump`, then `mise run validate` and the native tests on macOS. The task pins this branch's head and the AccessKit commit it patches, and updates the fork packages in `Cargo.lock` and the Rust toolchain channel to match this fork.
