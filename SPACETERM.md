@@ -12,7 +12,7 @@ They began in the Zed fork, [sadiksaifi/zed](https://github.com/sadiksaifi/zed) 
 
 ## AccessKit
 
-The root `[patch.crates-io]` replaces three AccessKit packages (`accesskit`, `accesskit_consumer` and `accesskit_macos`) with a commit of [sadiksaifi/accesskit](https://github.com/sadiksaifi/accesskit). That commit's package versions must equal the versions this workspace resolves. SpaceTerm's `mise run gpui:bump` copies this pin, so SpaceTerm always patches the same AccessKit commit as this fork.
+The root `[patch.crates-io]` replaces three AccessKit packages (`accesskit`, `accesskit_consumer` and `accesskit_macos`) with a commit of [sadiksaifi/accesskit](https://github.com/sadiksaifi/accesskit). That commit's package versions must equal the versions this workspace resolves. The browser gallery (`crates/gpui_platform_web/examples/hello_web`) and the website demo (`website/demos/counter`) are their own workspaces resolved from the root `Cargo.lock`, so they repeat this patch. Change all three manifests together. SpaceTerm's `mise run gpui:bump` copies this pin, so SpaceTerm always patches the same AccessKit commit as this fork.
 
 ## Monthly rebase
 
