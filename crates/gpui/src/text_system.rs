@@ -330,6 +330,8 @@ impl TextSystem {
                 font("Lilex"),
                 font("IBM Plex Sans"),
                 font("Helvetica"),
+                font("Noto Sans"),
+                font("DejaVu Sans"),
                 font("Arial"),
             ],
             font_generation: Arc::default(),
