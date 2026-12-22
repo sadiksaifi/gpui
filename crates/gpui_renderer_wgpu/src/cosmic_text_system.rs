@@ -361,16 +361,8 @@ impl CosmicTextSystemState {
     /// and would panic without it. Faces without one, such as Arabic, Devanagari and emoji
     /// fonts, still serve as fallback fonts.
     fn can_be_primary(&self, font_id: FontId) -> bool {
-        // HACK: To let the storybook run and render Windows caption icons. We should actually do better font fallback.
-        let allowed_bad_font_names = [
-            "SegoeFluentIcons", // NOTE: Segoe fluent icons postscript name is inconsistent
-            "Segoe Fluent Icons",
-        ];
         let LoadedFont { font, charmap, .. } = self.loaded_font(font_id);
         charmap.and_then(|charmap| charmap.map(font, 'm')).is_some()
-            || self.font_system.db().face(font.id()).is_some_and(|face| {
-                allowed_bad_font_names.contains(&face.post_script_name.as_str())
-            })
     }
 
     fn loaded_font(&self, font_id: FontId) -> &LoadedFont {

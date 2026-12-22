@@ -110,9 +110,6 @@ SEED=7 ITERATIONS=1 cargo test --manifest-path crates/gpui/Cargo.toml \
   --example testing --features test-support test_counter_random_operations -- --nocapture
 ```
 
-In PowerShell, set the variables with `$env:SEED = "7"` and
-`$env:ITERATIONS = "1"` before running the Cargo command.
-
 ## Check for leaked entities {#check-for-leaked-entities}
 
 Take a snapshot with `App::leak_detector_snapshot` before the work you want to
