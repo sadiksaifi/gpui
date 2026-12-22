@@ -1,11 +1,10 @@
 use crate::{
-    AnyWindowHandle, Bounds, Decorations, DevicePixels, DispatchEventResult, DisplayId,
-    ExternalDragPayload, GpuSpecs, HeadlessAtlas, KeyDownEvent, NativeKeyEvent, NativeViewId,
-    Pixels, Platform, PlatformAtlas, PlatformDisplay, PlatformHeadlessRenderer, PlatformInput,
-    PlatformInputHandler, PlatformWindow, Point, PromptButton, RequestFrameOptions, ResizeEdge,
-    Scene, Size, TestDisplay, TestPlatform, TextInputConfiguration, TextInputStateChange,
-    WindowAppearance, WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowControls,
-    WindowInsets, WindowParams, WindowVisibility,
+    AnyWindowHandle, Bounds, DevicePixels, DispatchEventResult, DisplayId, ExternalDragPayload,
+    GpuSpecs, HeadlessAtlas, KeyDownEvent, NativeViewId, Pixels, Platform, PlatformAtlas,
+    PlatformDisplay, PlatformHeadlessRenderer, PlatformInput, PlatformInputHandler, PlatformWindow,
+    Point, PromptButton, RequestFrameOptions, Scene, Size, TestDisplay, TestPlatform,
+    TextInputConfiguration, TextInputStateChange, WindowAppearance, WindowBackgroundAppearance,
+    WindowBounds, WindowInsets, WindowParams, WindowVisibility,
 };
 use gpui_util::ResultExt as _;
 #[cfg(any(test, feature = "test-support"))]
@@ -25,17 +24,6 @@ use std::{
 /// assert what the application asked the platform to do.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum TestWindowRequest {
-    /// A configured Linux titlebar pointer action was requested.
-    TitlebarClick {
-        /// The titlebar pointer button.
-        button: crate::MouseButton,
-        /// Pointer position in window coordinates.
-        position: Point<Pixels>,
-        /// Whether this window permits resizing.
-        is_resizable: bool,
-        /// Whether this window permits minimizing.
-        is_minimizable: bool,
-    },
     /// [`crate::Window::minimize_window`] was called.
     Minimize,
     /// The application requested the native character palette.
@@ -44,10 +32,6 @@ pub enum TestWindowRequest {
     Zoom,
     /// [`crate::Window::start_window_move`] was called.
     StartWindowMove,
-    /// [`crate::Window::start_window_resize`] was called on a resizable window.
-    StartWindowResize(ResizeEdge),
-    /// [`crate::Window::show_window_menu`] was called at this position.
-    ShowWindowMenu(Point<Pixels>),
     /// [`crate::Window::titlebar_double_click`] was called on a window with
     /// these capabilities.
     TitlebarDoubleClick {
@@ -73,17 +57,13 @@ pub(crate) struct TestWindowState {
     renderer: Option<Box<dyn PlatformHeadlessRenderer>>,
     pub(crate) should_close_handler: Option<Box<dyn FnMut() -> bool>>,
     close_callback: Option<Box<dyn FnOnce()>>,
-    hit_test_window_control_callback: Option<Box<dyn FnMut() -> Option<WindowControlArea>>>,
     attached_native_views: Rc<Cell<usize>>,
     focused_native_view: Option<NativeViewId>,
     hit_test_native_view_callback: Option<Box<dyn FnMut(Point<Pixels>) -> Option<NativeViewId>>>,
     native_view_focused_callback: Option<Box<dyn FnMut(NativeViewId)>>,
     key_down_before_native_view_callback: Option<Box<dyn FnMut(KeyDownEvent) -> bool>>,
     input_callback: Option<Box<dyn FnMut(PlatformInput) -> DispatchEventResult>>,
-    native_key_event: Option<NativeKeyEvent>,
     active_status_change_callback: Option<Box<dyn FnMut(bool)>>,
-    live_resizing: bool,
-    live_resize_callback: Option<Box<dyn FnMut(bool)>>,
     visibility: WindowVisibility,
     visibility_callback: Option<Box<dyn FnMut(WindowVisibility)>>,
     hover_status_change_callback: Option<Box<dyn FnMut(bool)>>,
@@ -97,7 +77,6 @@ pub(crate) struct TestWindowState {
     moved_callback: Option<Box<dyn FnMut()>>,
     display_changed_callback: Option<Box<dyn FnMut()>>,
     appearance_change_callback: Option<Box<dyn FnMut()>>,
-    button_layout_change_callback: Option<Box<dyn FnMut()>>,
     request_frame_callback: Option<Box<dyn FnMut(RequestFrameOptions)>>,
     frame_wake_count: Rc<Cell<usize>>,
     frame_scheduled: bool,
@@ -107,13 +86,10 @@ pub(crate) struct TestWindowState {
     text_input_state_changes: Vec<TextInputStateChange>,
     traffic_light_position_updates: Vec<Point<Pixels>>,
     requests: Vec<TestWindowRequest>,
-    window_controls: WindowControls,
     is_maximized: bool,
-    transparent_client_frame: bool,
     is_fullscreen: bool,
     scale_factor: f32,
     appearance: WindowAppearance,
-    decorations: Decorations,
     external_drag_payloads: Vec<ExternalDragPayload>,
     start_external_drag_result: bool,
     bounds_requests: Vec<(Bounds<Pixels>, Option<DisplayId>)>,
@@ -200,14 +176,7 @@ impl TestWindow {
             offering_key_equivalent: false,
             bounds_requests: Vec::new(),
             a11y_callbacks: None,
-            bounds: {
-                let bounds = params.window_bounds.get_bounds();
-                if params.window_decorations == crate::WindowDecorations::Client {
-                    bounds.dilate(params.client_inset)
-                } else {
-                    bounds
-                }
-            },
+            bounds: params.window_bounds.get_bounds(),
             display,
             platform,
             handle,
@@ -219,11 +188,8 @@ impl TestWindow {
             previewed_file: None,
             should_close_handler: None,
             close_callback: None,
-            hit_test_window_control_callback: None,
             input_callback: None,
             active_status_change_callback: None,
-            live_resizing: false,
-            live_resize_callback: None,
             visibility: WindowVisibility::Visible,
             visibility_callback: None,
             hover_status_change_callback: None,
@@ -242,7 +208,6 @@ impl TestWindow {
             hit_test_native_view_callback: None,
             native_view_focused_callback: None,
             key_down_before_native_view_callback: None,
-            button_layout_change_callback: None,
             request_frame_callback: None,
             frame_wake_count: Rc::new(Cell::new(0)),
             frame_scheduled: false,
@@ -252,17 +217,13 @@ impl TestWindow {
             text_input_state_changes: Vec::new(),
             traffic_light_position_updates: Vec::new(),
             requests: Vec::new(),
-            window_controls: WindowControls::default(),
             is_maximized: false,
-            transparent_client_frame: true,
             is_fullscreen: false,
             // Preserve the test platform's historical 2x default.
             scale_factor: 2.0,
             appearance: WindowAppearance::Light,
-            decorations: Decorations::default(),
             external_drag_payloads: Vec::new(),
             start_external_drag_result: false,
-            native_key_event: None,
         })))
     }
     pub fn simulate_close(&self) {
@@ -293,33 +254,6 @@ impl TestWindow {
 
     pub fn frame_scheduled(&self) -> bool {
         self.0.lock().frame_scheduled
-    }
-
-    pub fn simulate_live_resize_change(&self, resizing: bool) {
-        let callback = {
-            let mut state = self.0.lock();
-            if state.live_resizing == resizing {
-                return;
-            }
-            state.live_resizing = resizing;
-            state.live_resize_callback.take()
-        };
-        if let Some(mut callback) = callback {
-            callback(resizing);
-            self.0.lock().live_resize_callback = Some(callback);
-        }
-    }
-
-    pub fn simulate_transparent_client_frame_support(&self, supported: bool) {
-        let callback = {
-            let mut state = self.0.lock();
-            state.transparent_client_frame = supported;
-            state.appearance_change_callback.take()
-        };
-        if let Some(mut callback) = callback {
-            callback();
-            self.0.lock().appearance_change_callback = Some(callback);
-        }
     }
 
     pub fn simulate_visibility_change(&self, visibility: WindowVisibility) {
@@ -485,39 +419,12 @@ impl TestWindow {
         self.notify_appearance_changed();
     }
 
-    /// Simulates the platform changing which window controls it supports. Like
-    /// the Linux platforms, this notifies the window's appearance observers.
-    pub fn simulate_window_controls(&self, window_controls: WindowControls) {
-        self.0.lock().window_controls = window_controls;
-        self.notify_appearance_changed();
-    }
-
     fn notify_appearance_changed(&self) {
         let Some(mut callback) = self.0.lock().appearance_change_callback.take() else {
             return;
         };
         callback();
         self.0.lock().appearance_change_callback = Some(callback);
-    }
-
-    pub fn simulate_decorations_change(&self, decorations: Decorations) {
-        let mut lock = self.0.lock();
-        lock.decorations = decorations;
-        let Some(mut callback) = lock.appearance_change_callback.take() else {
-            return;
-        };
-        drop(lock);
-        callback();
-        self.0.lock().appearance_change_callback = Some(callback);
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn notify_button_layout_changed(&self) {
-        let Some(mut callback) = self.0.lock().button_layout_change_callback.take() else {
-            return;
-        };
-        callback();
-        self.0.lock().button_layout_change_callback = Some(callback);
     }
 
     /// Returns how many times this window's frame waker has been invoked.
@@ -553,18 +460,6 @@ impl TestWindow {
         let previous = std::mem::replace(&mut self.0.lock().offering_key_equivalent, true);
         let handled = self.simulate_input(event);
         self.0.lock().offering_key_equivalent = previous;
-        handled
-    }
-
-    /// Delivers a key event with the platform facts a native platform would report for it.
-    pub fn simulate_native_key_input(
-        &mut self,
-        event: PlatformInput,
-        native_key_event: NativeKeyEvent,
-    ) -> bool {
-        let outer_native_key_event = self.0.lock().native_key_event.replace(native_key_event);
-        let handled = self.simulate_input(event);
-        self.0.lock().native_key_event = outer_native_key_event;
         handled
     }
 
@@ -747,8 +642,6 @@ impl PlatformWindow for TestWindow {
         self.0.lock().title = Some(title.to_owned());
     }
 
-    fn set_app_id(&mut self, _app_id: &str) {}
-
     fn set_background_appearance(&self, _background: WindowBackgroundAppearance) {}
 
     fn set_edited(&mut self, edited: bool) {
@@ -794,21 +687,6 @@ impl PlatformWindow for TestWindow {
 
     fn titlebar_double_click(&self, is_resizable: bool, is_minimizable: bool) {
         self.record_request(TestWindowRequest::TitlebarDoubleClick {
-            is_resizable,
-            is_minimizable,
-        });
-    }
-
-    fn titlebar_click(
-        &self,
-        button: crate::MouseButton,
-        position: Point<Pixels>,
-        is_resizable: bool,
-        is_minimizable: bool,
-    ) {
-        self.record_request(TestWindowRequest::TitlebarClick {
-            button,
-            position,
             is_resizable,
             is_minimizable,
         });
@@ -865,26 +743,8 @@ impl PlatformWindow for TestWindow {
         self.0.lock().input_callback = Some(callback)
     }
 
-    fn native_key_event(&self) -> Option<NativeKeyEvent> {
-        self.0.lock().native_key_event
-    }
-
     fn on_active_status_change(&self, callback: Box<dyn FnMut(bool)>) {
         self.0.lock().active_status_change_callback = Some(callback)
-    }
-
-    fn supports_transparent_client_frame(&self) -> bool {
-        {
-            let state = self.0.lock();
-            state.transparent_client_frame
-                && matches!(state.decorations, Decorations::Client { .. })
-        }
-    }
-    fn is_live_resizing(&self) -> bool {
-        self.0.lock().live_resizing
-    }
-    fn on_live_resize_change(&self, callback: Box<dyn FnMut(bool)>) {
-        self.0.lock().live_resize_callback = Some(callback);
     }
 
     fn on_visibility_change(&self, callback: Box<dyn FnMut(WindowVisibility)>) {
@@ -913,10 +773,6 @@ impl PlatformWindow for TestWindow {
 
     fn on_close(&self, callback: Box<dyn FnOnce()>) {
         self.0.lock().close_callback = Some(callback);
-    }
-
-    fn on_hit_test_window_control(&self, callback: Box<dyn FnMut() -> Option<WindowControlArea>>) {
-        self.0.lock().hit_test_window_control_callback = Some(callback);
     }
 
     /// Counts the view as attached without ever reading `_view`, so tests may
@@ -962,10 +818,6 @@ impl PlatformWindow for TestWindow {
         self.0.lock().appearance_change_callback = Some(callback);
     }
 
-    fn on_button_layout_changed(&self, callback: Box<dyn FnMut()>) {
-        self.0.lock().button_layout_change_callback = Some(callback);
-    }
-
     fn draw(&self, scene: &Scene) {
         let scale_factor = self.scale_factor();
         let mut state = self.0.lock();
@@ -998,21 +850,8 @@ impl PlatformWindow for TestWindow {
         Some(self)
     }
 
-    #[cfg(target_os = "windows")]
-    fn get_raw_handle(&self) -> windows::Win32::Foundation::HWND {
-        unimplemented!()
-    }
-
-    fn show_window_menu(&self, position: Point<Pixels>) {
-        self.record_request(TestWindowRequest::ShowWindowMenu(position));
-    }
-
     fn start_window_move(&self) {
         self.record_request(TestWindowRequest::StartWindowMove);
-    }
-
-    fn start_window_resize(&self, edge: ResizeEdge) {
-        self.record_request(TestWindowRequest::StartWindowResize(edge));
     }
 
     fn can_start_external_drag(&self) -> bool {
@@ -1025,17 +864,9 @@ impl PlatformWindow for TestWindow {
         state.start_external_drag_result
     }
 
-    fn window_controls(&self) -> WindowControls {
-        self.0.lock().window_controls
-    }
-
     fn update_ime_position(&self, _bounds: Bounds<Pixels>) {}
 
     fn gpu_specs(&self) -> Option<GpuSpecs> {
         None
-    }
-
-    fn window_decorations(&self) -> Decorations {
-        self.0.lock().decorations
     }
 }

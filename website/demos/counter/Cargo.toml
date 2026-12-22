@@ -17,3 +17,9 @@ web-sys = { version = "0.3", features = ["Document", "Element", "Window"] }
 opt-level = "s"
 lto = "thin"
 strip = "debuginfo"
+
+# Must match the root workspace, whose Cargo.lock this workspace is resolved from.
+[patch.crates-io]
+accesskit = { git = "https://github.com/sadiksaifi/accesskit", rev = "ef96cacbce3abb7051026c1a1a964fa822f3e598" }
+accesskit_consumer = { git = "https://github.com/sadiksaifi/accesskit", rev = "ef96cacbce3abb7051026c1a1a964fa822f3e598" }
+accesskit_macos = { git = "https://github.com/sadiksaifi/accesskit", rev = "ef96cacbce3abb7051026c1a1a964fa822f3e598" }

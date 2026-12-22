@@ -1,8 +1,7 @@
 # gpui_visual_tests
 
-A catalog of scenes that GPUI renders to images with each platform's real text system and
-headless renderer: Metal on macOS, Direct3D 11 on Windows and wgpu on Linux. Use it to see how a
-change affects rendering, and how rendering differs between platforms.
+A catalog of scenes that GPUI renders to images with the platform's real text system and
+headless renderer: Core Text and Metal on macOS. Use it to see how a change affects rendering.
 
 Every scene is a labelled grid in which each cell varies one input, such as a corner radius, a
 font size or a scale factor, over a checkerboard with tick marks on whole device pixels. Each
@@ -25,8 +24,8 @@ each of which may repeat, and choose the directory with `--out DIR`.
 ## The daily comparison
 
 The Visual workflow (`.github/workflows/visual.yml`) runs once a day on `main`, not on pull
-requests or the merge queue. It runs this crate's tests, renders the catalog on Linux, macOS and
-Windows, and uploads each platform's images as a `visual-scenes-<os>` artifact. Then
+requests or the merge queue. It runs this crate's tests, renders the catalog on macOS, and
+uploads the images as a `visual-scenes-macOS` artifact. Then
 `compare_scenes` compares them with a baseline in two ways:
 
 - Each platform's images with the same platform's baseline images. Rendering is deterministic,

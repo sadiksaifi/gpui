@@ -15,14 +15,13 @@ use gpui::{
     ForegroundExecutor, GraphicalEnvironment, KeyContext, Keymap, Menu, MenuItem, OsMenu,
     OwnedMenu, PathPromptOptions, Platform, PlatformDisplay, PlatformKeyboardLayout,
     PlatformKeyboardMapper, PlatformTextSystem, PlatformWindow, PowerMode, Result, SystemMenuType,
-    Task, ThermalState, WindowAppearance, WindowKind, WindowParams, WindowingRequest,
-    popup::PopupNotSupportedError,
+    Task, ThermalState, WindowAppearance, WindowParams, WindowingRequest,
 };
 use gpui_platform_apple::{
     keychain,
     process_info::{self, ProcessInfoObserver},
 };
-use gpui_util::{ResultExt, new_std_command};
+use gpui_util::ResultExt;
 use itertools::Itertools;
 use objc2::{
     Encode, MainThreadMarker, MainThreadOnly, class, msg_send,
@@ -624,7 +623,7 @@ impl Platform for MacPlatform {
             clippy::disallowed_methods,
             reason = "We are restarting ourselves, using std command thus is fine"
         )]
-        let restart_process = new_std_command("/bin/bash")
+        let restart_process = std::process::Command::new("/bin/bash")
             .arg("-c")
             .arg(script)
             .arg(app_pid)
@@ -728,12 +727,6 @@ impl Platform for MacPlatform {
         handle: AnyWindowHandle,
         options: WindowParams,
     ) -> Result<Box<dyn PlatformWindow>> {
-        // Native popups are not implemented on macOS yet. Rejecting lets callers fall back to
-        // gpui's in-window popovers.
-        if let WindowKind::AnchoredPopup(_) = options.kind {
-            return Err(PopupNotSupportedError.into());
-        }
-
         let (cursor_visible, foreground_executor, renderer_context) = {
             let guard = self.0.lock();
             (
@@ -1009,7 +1002,7 @@ impl Platform for MacPlatform {
                     clippy::disallowed_methods,
                     reason = "running on a background thread, so blocking is fine"
                 )]
-                new_std_command("open")
+                std::process::Command::new("open")
                     .arg("--")
                     .arg(path)
                     .status()

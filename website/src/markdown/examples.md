@@ -1,7 +1,7 @@
 # GPUI basics
 
 GPUI is a Rust UI framework that draws its own interface with the GPU, rather than embedding a browser or using platform-native widgets.
-It uses Metal on macOS, DirectX 11 on Windows, and wgpu on Linux; X11 or Wayland handles Linux windowing.
+It uses Metal on macOS and wgpu on the web.
 
 ## Views and state
 

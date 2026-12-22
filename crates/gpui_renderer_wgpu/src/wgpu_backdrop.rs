@@ -3,8 +3,6 @@ use gpui::{
 };
 use std::num::NonZeroU64;
 
-use crate::wgpu_renderer::FrameQueries;
-
 const BACKDROP_SHADERS: &str = include_str!("shaders_backdrop.wgsl");
 
 /// Renders backdrop filters into the texture a scene draws to.
@@ -278,7 +276,6 @@ impl BackdropRenderer {
     pub(crate) fn encode(
         &self,
         encoder: &mut wgpu::CommandEncoder,
-        queries: &mut Option<&mut (dyn FrameQueries + 'static)>,
         target: &wgpu::Texture,
         target_view: &wgpu::TextureView,
         index: usize,
@@ -335,9 +332,6 @@ impl BackdropRenderer {
             };
             let mut render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("backdrop_pass"),
-                timestamp_writes: queries
-                    .as_deref_mut()
-                    .and_then(|queries| queries.timestamp_writes()),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: pass_target,
                     resolve_target: None,
@@ -350,9 +344,6 @@ impl BackdropRenderer {
                 depth_stencil_attachment: None,
                 ..Default::default()
             });
-            if let Some(queries) = queries.as_deref_mut() {
-                queries.pass_began(&mut render_pass);
-            }
             render_pass.set_pipeline(&self.pipeline);
             render_pass.set_scissor_rect(
                 scissor.origin.x.0 as u32,
@@ -363,9 +354,6 @@ impl BackdropRenderer {
             let offset = u64::from(slot) * self.uniform_stride;
             render_pass.set_bind_group(0, bind_group, &[offset as u32]);
             render_pass.draw(0..3, 0..1);
-            if let Some(queries) = queries.as_deref_mut() {
-                queries.pass_ending(&mut render_pass);
-            }
         }
     }
 }

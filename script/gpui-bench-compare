@@ -22,8 +22,7 @@ measurement). --repetitions controls independent runs, not random seeds. Use
 Before building, it runs the bench_metrics tests that read this machine's
 counters, which CI skips.
 
-Foreground retired instructions are primary. Linux needs perf access
-(CAP_PERFMON or perf_event_paranoid <= 2); macOS needs Apple Silicon. Frames run
+Foreground retired instructions are primary and need Apple Silicon. Frames run
 the production pipeline through the platform's headless GPU renderer, so they
 include scene encoding and GPU submission; GPU execution itself runs on other
 threads and isn't counted. Wall-time medians include calibration samples; raw
@@ -31,7 +30,7 @@ logs retain frame metrics. Spread is the full range of independent run medians
 divided by their median, not a confidence interval. Warnings also flag wide
 within-run sample ranges; even slow settings can drift, so inspect raw samples
 before judging small changes. Do not run competing benchmarks on the same machine.
-Requires Python 3.12+ on Linux or macOS.
+Requires Python 3.12+.
 """
 
 import argparse

@@ -73,14 +73,12 @@ cargo run --example uniform_list
 - `window`: open normal, dialog, popup, and floating windows.
 - `window_positioning`: change where a window opens.
 - `window_movable`: compare windows with and without a draggable title bar.
-- `window_shadow`: customize a window's shadow.
 - `on_window_close_quit`: quit the app when a window closes.
 - `move_entity_between_windows`: display the same view in another window.
 - `set_menus`: connect application menus to actions.
 - `system_notifications`: post, replace, and dismiss OS notifications.
-- `layer_shell`: open a layer-shell surface on a compatible Linux compositor.
-- `toggle_headless`: attach and detach a Linux display without dropping app
-  state.
+- `toggle_headless`: switch a macOS app between headless and windowed modes
+  without dropping app state.
 - `native_view`: embed a native web view in a macOS window.
 - `native_view_appkit_field`: move keyboard input between GPUI and native macOS
   controls.

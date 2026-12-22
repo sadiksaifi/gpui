@@ -31,7 +31,7 @@ pub struct KeyDownEvent {
     pub is_held: bool,
 
     /// Whether to prefer character input over keybindings for this keystroke.
-    /// In some cases, like AltGr on Windows, modifiers are significant for character input.
+    /// In some cases, like AltGr, modifiers are significant for character input.
     pub prefer_character_input: bool,
 }
 
@@ -81,63 +81,6 @@ impl Deref for ModifiersChangedEvent {
     fn deref(&self) -> &Self::Target {
         &self.modifiers
     }
-}
-
-/// Platform facts about a key-down, key-up or modifiers-changed event, beyond the portable
-/// [`Keystroke`]. Read it with [`Window::native_key_event`] while the event is dispatched.
-///
-/// Only platforms whose keyboard stack exposes these facts report them (Linux X11 and Wayland,
-/// through XKB).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub struct NativeKeyEvent {
-    /// The Linux evdev scancode of the key (the XKB keycode minus 8).
-    pub scancode: u16,
-    /// The effective modifiers, without the Shift folding that [`Keystroke`] applies.
-    pub modifiers: Modifiers,
-    /// The active modifiers the key's translation consumed (XKB's GTK consumed mode), a subset
-    /// of `modifiers`. For example, Shift is consumed when Shift+1 produces `!`.
-    pub consumed: Modifiers,
-    /// The character the key produces without modifiers in the active layout.
-    pub unshifted: Option<char>,
-    /// Whether Caps Lock is active.
-    pub caps_lock: bool,
-    /// Whether Num Lock is active.
-    pub num_lock: bool,
-    /// For a modifier key's own press or release, `(evdev scancode, pressed)`. Such events are
-    /// reported as [`ModifiersChangedEvent`]s whose modifiers already include the transition.
-    /// `None` for other keys and for aggregate modifier state changes.
-    pub modifier_key: Option<(u16, bool)>,
-    /// For a modifier key's own press or release, the modifier key the active keymap makes it
-    /// act as, which keymap options can move to another physical key. For example, XKB's
-    /// `caps:ctrl_modifier` makes Caps Lock act as left Control. A release reports the role of
-    /// its press, even after the layout changes. `None` for other keys and for presses that act
-    /// as no such modifier key, such as AltGr.
-    pub modifier_role: Option<ModifierRole>,
-}
-
-/// The modifier key that a physical key acts as in the active keymap.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum ModifierRole {
-    /// The left Shift key.
-    ShiftLeft,
-    /// The right Shift key.
-    ShiftRight,
-    /// The left Control key.
-    ControlLeft,
-    /// The right Control key.
-    ControlRight,
-    /// The left Alt key.
-    AltLeft,
-    /// The right Alt key.
-    AltRight,
-    /// The left platform key (Super or Windows).
-    PlatformLeft,
-    /// The right platform key (Super or Windows).
-    PlatformRight,
-    /// The Caps Lock key.
-    CapsLock,
-    /// The Num Lock key.
-    NumLock,
 }
 
 /// The phase of a touch motion event.

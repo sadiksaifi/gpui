@@ -28,15 +28,9 @@ jobs:
     timeout-minutes: 5
     outputs:
       native: ${{ steps.classify.outputs.native }}
-      native_linux: ${{ steps.classify.outputs.native_linux }}
-      native_macos: ${{ steps.classify.outputs.native_macos }}
-      native_windows: ${{ steps.classify.outputs.native_windows }}
       miri: ${{ steps.classify.outputs.miri }}
       deps: ${{ steps.classify.outputs.deps }}
       scripts: ${{ steps.classify.outputs.scripts }}
-      platform: ${{ steps.classify.outputs.platform }}
-      linux: ${{ steps.classify.outputs.linux }}
-      windows: ${{ steps.classify.outputs.windows }}
       web: ${{ steps.classify.outputs.web }}
       test_crates: ${{ steps.classify.outputs.test_crates }}
     steps:
@@ -74,9 +68,7 @@ jobs:
     if: needs.changes.outputs.native == 'true'
     uses: ./.github/workflows/native.yml
     with:
-      linux: ${{ needs.changes.outputs.native_linux == 'true' }}
-      macos: ${{ needs.changes.outputs.native_macos == 'true' }}
-      windows: ${{ needs.changes.outputs.native_windows == 'true' }}
+      macos: true
       test_crates: ${{ needs.changes.outputs.test_crates }}
     secrets:
       R2_ACCOUNT_ID: ${{ vars.ENABLE_R2_SCCACHE == 'true' && secrets.R2_ACCOUNT_ID || '' }}
@@ -85,12 +77,10 @@ jobs:
 
   platform:
     needs: changes
-    if: needs.changes.outputs.platform == 'true'
+    if: needs.changes.outputs.web == 'true'
     uses: ./.github/workflows/platform.yml
     with:
-      linux: ${{ needs.changes.outputs.linux == 'true' }}
-      windows: ${{ needs.changes.outputs.windows == 'true' }}
-      web: ${{ needs.changes.outputs.web == 'true' }}
+      web: true
     secrets:
       R2_ACCOUNT_ID: ${{ vars.ENABLE_R2_SCCACHE == 'true' && secrets.R2_ACCOUNT_ID || '' }}
       R2_ACCESS_KEY_ID: ${{ vars.ENABLE_R2_SCCACHE == 'true' && secrets.R2_ACCESS_KEY_ID || '' }}
@@ -122,28 +112,30 @@ jobs:
       - run: cargo update --locked --workspace
       - run: ./script/check-licenses
       - run: cargo deny --locked check licenses --config script/licenses/deny.toml
-      - if: github.event_name == 'pull_request'
+      # Needs the repository's dependency graph, which forks have off by default.
+      - if: github.event_name == 'pull_request' && github.repository == 'zed-industries/gpui'
         uses: actions/dependency-review-action@67d4f4bd7a9b17a0db54d2a7519187c65e339de8
         with: { license-check: false }
 
   api_docs:
     needs: changes
-    if: needs.changes.outputs.native_linux == 'true'
-    runs-on: ubuntu-22.04
+    if: needs.changes.outputs.native == 'true'
+    runs-on: macos-15
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
         with: { persist-credentials: false }
-      - uses: ./.github/actions/linux-deps
       - uses: ./.github/actions/ci-setup
         with:
           r2-account-id: ${{ vars.ENABLE_R2_SCCACHE == 'true' && secrets.R2_ACCOUNT_ID || '' }}
           r2-access-key-id: ${{ vars.ENABLE_R2_SCCACHE == 'true' && secrets.R2_ACCESS_KEY_ID || '' }}
           r2-secret-access-key: ${{ vars.ENABLE_R2_SCCACHE == 'true' && secrets.R2_SECRET_ACCESS_KEY || '' }}
           bucket: ${{ vars.ENABLE_R2_SCCACHE == 'true' && vars.SCCACHE_BUCKET || '' }}
-      # The merge queue also checks the workspace without `test-support` here
-      # (see native.yml): `cargo doc` builds the same crates without
-      # dev-dependencies, so the check reuses them.
+      # Every other native build enables `test-support` (through
+      # dev-dependencies or `--all-features`), so only this check sees the
+      # crates as applications build them. It skips pull requests to keep them
+      # cheap. `cargo doc` builds the same crates without dev-dependencies, so
+      # it reuses them.
       - name: Check the workspace without dev-dependencies
         if: github.event_name != 'pull_request'
         run: cargo check --locked --workspace
@@ -202,8 +194,8 @@ jobs:
             .changes.result == "success"
             and .style.result == "success"
             and ran("native"; "native")
-            and ran("api_docs"; "native_linux")
-            and ran("platform"; "platform")
+            and ran("api_docs"; "native")
+            and ran("platform"; "web")
             and ran("miri_scheduler"; "miri")
             and ran("dependencies_and_licenses"; "deps")
             and ran("check_scripts"; "scripts")

@@ -20,11 +20,8 @@ jobs:
     if: github.repository == 'zed-industries/gpui'
     uses: ./.github/workflows/platform.yml
     with:
-      linux: false
-      windows: false
       web: true
       ios: true
-      freebsd: true
     secrets: &secrets
       R2_ACCOUNT_ID: ${{ vars.ENABLE_R2_SCCACHE == 'true' && secrets.R2_ACCOUNT_ID || '' }}
       R2_ACCESS_KEY_ID: ${{ vars.ENABLE_R2_SCCACHE == 'true' && secrets.R2_ACCESS_KEY_ID || '' }}
@@ -34,9 +31,7 @@ jobs:
     if: github.repository == 'zed-industries/gpui'
     uses: ./.github/workflows/native.yml
     with:
-      linux: false
       macos: false
-      windows: false
       macos_intel: true
     secrets: *secrets
 
@@ -50,7 +45,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, windows-2022, macos-15]
+        os: [ubuntu-22.04, macos-15]
     steps:
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
         with:

@@ -3,13 +3,6 @@ mod keyboard;
 mod keystroke;
 mod platform_info;
 
-#[cfg(all(any(target_os = "linux", target_os = "freebsd"), feature = "wayland"))]
-#[expect(missing_docs)]
-pub mod layer_shell;
-
-/// Types for configuring parent-anchored popup windows such as menus, dropdowns and tooltips.
-pub mod popup;
-
 #[cfg(any(test, feature = "test-support", feature = "bench-support"))]
 mod threaded_dispatcher;
 
@@ -20,16 +13,14 @@ mod test;
 mod visual_test;
 
 use crate::{
-    Action, AnyWindowHandle, App, AsyncWindowContext, BackgroundExecutor, Bounds, BoxShadow,
-    Corners, DEFAULT_WINDOW_SIZE, DevicePixels, DispatchEventResult, Edges, ExternalDragPayload,
-    Font, FontId, FontMetrics, FontRun, ForegroundExecutor, Global, GlyphId, GpuSpecs, Hsla,
-    ImageSource, Keymap, LineLayout, MissingGlyphSink, NativeKeyEvent, Pixels, PlatformGestures,
-    PlatformInput, Point, Priority, RenderGlyphParams, RenderImage, RenderImageParams,
-    RenderSvgParams, Scene, ShapedGlyph, ShapedRun, SharedString, Size, SvgRenderer,
-    SystemWindowTab, Task, Window, WindowControlArea, hash, point, px, size,
+    Action, AnyWindowHandle, App, AsyncWindowContext, BackgroundExecutor, Bounds, Corners,
+    DEFAULT_WINDOW_SIZE, DevicePixels, DispatchEventResult, Edges, ExternalDragPayload, Font,
+    FontId, FontMetrics, FontRun, ForegroundExecutor, Global, GlyphId, GpuSpecs, Hsla, ImageSource,
+    Keymap, LineLayout, MissingGlyphSink, Pixels, PlatformGestures, PlatformInput, Point, Priority,
+    RenderGlyphParams, RenderImage, RenderImageParams, RenderSvgParams, Scene, ShapedGlyph,
+    ShapedRun, SharedString, Size, SvgRenderer, SystemWindowTab, Task, Window, hash, point, px,
+    size,
 };
-#[cfg(any(target_os = "linux", target_os = "freebsd"))]
-use anyhow::bail;
 use anyhow::{Context as _, Result};
 use async_task::Runnable;
 use futures::channel::oneshot;
@@ -76,19 +67,7 @@ pub use keystroke::*;
 /// Space or virtual desktop, or on a display that is asleep is `Hidden`. A
 /// window only partly covered by other windows is `Visible`.
 ///
-/// Each platform reports from a single source, and what that source can see
-/// differs:
-///
-/// * macOS: `NSWindow.occlusionState`. Covers all of the cases above.
-/// * Windows: `WS_VISIBLE` and the minimized state. Windows keeps compositing
-///   covered windows for thumbnails and Alt-Tab and offers no occlusion
-///   notification, so a fully covered window stays `Visible`. Display sleep is
-///   not reported either.
-/// * Wayland: the `xdg_toplevel` `suspended` state (xdg-shell v6). Compositors
-///   that don't support it never report `Hidden`.
-/// * X11: mapped state plus `VisibilityNotify`. Compositing window managers
-///   generally never report a window as fully obscured, so covering is only
-///   detected without compositing.
+/// macOS reports `NSWindow.occlusionState`, which covers all of the cases above.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WindowVisibility {
     /// At least part of the window is being presented; frames drawn for it
@@ -188,141 +167,14 @@ impl ActivityGuard {
     }
 }
 
-cfg_select! {
-    any(target_os = "linux", target_os = "freebsd") => {
-        /// The graphical session to connect to: the variables that locate its display server, as
-        /// some process sees them.
-        ///
-        /// A long-running process can outlive the graphical session it was started in, so a
-        /// platform that attaches to a display server later can be given a fresher environment than
-        /// its own. While connected, programs the platform launches (for example to open a URL) get
-        /// these variables instead of the ones this process started with. Apply
-        /// [`App::graphical_environment`] to the programs an app launches, for the same reason.
-        #[derive(Clone, Debug, Default)]
-        pub struct GraphicalEnvironment {
-            /// `WAYLAND_DISPLAY`: a socket name relative to `xdg_runtime_dir`, or an absolute path.
-            pub wayland_display: Option<OsString>,
-            /// `DISPLAY`: the X11 display name.
-            pub x11_display: Option<OsString>,
-            /// `XDG_RUNTIME_DIR`: the directory containing Wayland sockets.
-            pub xdg_runtime_dir: Option<OsString>,
-            /// `XDG_CURRENT_DESKTOP`: the session's desktop environment, such as `ubuntu:GNOME`.
-            ///
-            /// Only reported by [`GraphicalEnvironment::desktop_environment`];
-            /// [`GraphicalEnvironment::apply_to`] leaves it alone.
-            pub current_desktop: Option<OsString>,
-            /// `XDG_ACTIVATION_TOKEN`: lets the first window take focus on Wayland.
-            ///
-            /// A platform takes this process's token from its environment when it's created, and
-            /// uses it if it starts windowed. Pass one here to switch to windowed mode later, for
-            /// example the token of the process that asked for a window.
-            pub activation_token: Option<String>,
-        }
+/// The graphical session to connect to. Carries nothing yet.
+#[derive(Clone, Debug, Default)]
+pub struct GraphicalEnvironment;
 
-        impl GraphicalEnvironment {
-            /// Reads the display variables from this process's environment.
-            ///
-            /// This only reads environment variables: whether they name a reachable display server
-            /// is checked when a platform connects. Leaves `activation_token` unset: see its
-            /// documentation.
-            pub fn detect() -> Self {
-                Self {
-                    wayland_display: std::env::var_os("WAYLAND_DISPLAY"),
-                    x11_display: std::env::var_os("DISPLAY"),
-                    xdg_runtime_dir: std::env::var_os("XDG_RUNTIME_DIR"),
-                    current_desktop: std::env::var_os("XDG_CURRENT_DESKTOP"),
-                    activation_token: None,
-                }
-            }
-
-            /// Sets this environment's display variables on `command`, and removes the ones it
-            /// doesn't set, so the program connects to this graphical session rather than the one
-            /// this process started in. Leaves `XDG_ACTIVATION_TOKEN` alone.
-            pub fn apply_to(&self, command: &mut std::process::Command) {
-                for (name, value) in [
-                    ("WAYLAND_DISPLAY", &self.wayland_display),
-                    ("DISPLAY", &self.x11_display),
-                    ("XDG_RUNTIME_DIR", &self.xdg_runtime_dir),
-                ] {
-                    match value {
-                        Some(value) => command.env(name, value),
-                        None => command.env_remove(name),
-                    };
-                }
-            }
-
-            /// Returns the session's desktop environment, if `XDG_CURRENT_DESKTOP` names one.
-            ///
-            /// The value is a colon-separated list ordered from most to least specific,
-            /// such as `ubuntu:GNOME`.
-            pub fn desktop_environment(&self) -> Option<String> {
-                self.current_desktop
-                    .as_ref()
-                    .and_then(|desktop| desktop.to_str())
-                    .filter(|desktop| !desktop.is_empty())
-                    .map(str::to_owned)
-            }
-        }
-    }
-    target_os = "windows" => {
-        /// The graphical session to connect to: the Windows session whose desktop windows appear
-        /// on.
-        ///
-        /// A process can only show windows in its own session, so switching to windowed mode fails
-        /// if this names another one, for example when a process started over SSH is asked to show
-        /// a window on the desktop.
-        #[derive(Clone, Debug, Default)]
-        pub struct GraphicalEnvironment {
-            /// The session ID, as `ProcessIdToSessionId` reports it. `None` means this process's
-            /// own session.
-            pub session_id: Option<u32>,
-        }
-
-        impl GraphicalEnvironment {
-            /// Returns the environment of this process's session.
-            pub fn detect() -> Self {
-                let mut session_id = 0;
-                // SAFETY: `session_id` is a valid pointer for the call's duration.
-                let result = unsafe {
-                    windows::Win32::System::RemoteDesktop::ProcessIdToSessionId(
-                        windows::Win32::System::Threading::GetCurrentProcessId(),
-                        &mut session_id,
-                    )
-                };
-                Self {
-                    session_id: result.is_ok().then_some(session_id),
-                }
-            }
-
-            /// Does nothing on this platform: programs inherit the session of the process that
-            /// starts them.
-            pub fn apply_to(&self, _command: &mut std::process::Command) {}
-
-            /// Returns `None`: this platform has no desktop environments to tell apart.
-            pub fn desktop_environment(&self) -> Option<String> {
-                None
-            }
-        }
-    }
-    _ => {
-        /// The graphical session to connect to. Carries nothing yet on this platform.
-        #[derive(Clone, Debug, Default)]
-        pub struct GraphicalEnvironment;
-
-        impl GraphicalEnvironment {
-            /// Returns the environment of this process's graphical session.
-            pub fn detect() -> Self {
-                Self
-            }
-
-            /// Does nothing on this platform.
-            pub fn apply_to(&self, _command: &mut std::process::Command) {}
-
-            /// Returns `None`: this platform has no desktop environments to tell apart.
-            pub fn desktop_environment(&self) -> Option<String> {
-                None
-            }
-        }
+impl GraphicalEnvironment {
+    /// Returns the environment of this process's graphical session.
+    pub fn detect() -> Self {
+        Self
     }
 }
 
@@ -333,20 +185,6 @@ pub enum WindowingRequest {
     Headless,
     /// Connected to the display server that the environment names.
     Windowed(GraphicalEnvironment),
-}
-
-#[cfg(any(target_os = "linux", target_os = "freebsd"))]
-bitflags::bitflags! {
-    /// The windowing modes a platform may start in or switch to.
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    pub struct WindowingModes: u8 {
-        /// Connected to a Wayland compositor.
-        const WAYLAND = 1 << 0;
-        /// Connected to an X server.
-        const X11 = 1 << 1;
-        /// No display server. Windows lay out and handle input but draw nothing.
-        const HEADLESS = 1 << 2;
-    }
 }
 
 pub use platform_info::{OperatingSystem, PlatformInfo, PlatformTarget};
@@ -417,18 +255,6 @@ pub trait Platform: 'static {
     /// other platforms.
     fn set_window_appearance(&self, _appearance: Option<WindowAppearance>) {}
 
-    /// Returns the window button layout configuration when supported.
-    fn button_layout(&self) -> Option<WindowButtonLayout> {
-        None
-    }
-
-    /// Returns the factor by which text should be scaled, on top of the window's scale factor.
-    fn text_scale_factor(&self) -> f32 {
-        1.0
-    }
-
-    fn on_text_scale_factor_change(&self, _callback: Box<dyn FnMut()>) {}
-
     /// Returns which see-through window backgrounds this platform can show.
     fn window_background_support(&self) -> WindowBackgroundSupport {
         WindowBackgroundSupport::ALL
@@ -488,15 +314,7 @@ pub trait Platform: 'static {
     }
 
     fn set_dock_menu(&self, menu: Vec<MenuItem>, keymap: &Keymap);
-    fn perform_dock_menu_action(&self, _action: usize) {}
     fn add_recent_document(&self, _path: &Path) {}
-    fn update_jump_list(
-        &self,
-        _menus: Vec<MenuItem>,
-        _entries: Vec<SmallVec<[PathBuf; 2]>>,
-    ) -> Task<Vec<SmallVec<[PathBuf; 2]>>> {
-        Task::ready(Vec::new())
-    }
     fn on_app_menu_action(&self, callback: Box<dyn FnMut(&dyn Action)>);
     fn on_will_open_app_menu(&self, callback: Box<dyn FnMut()>);
     fn on_validate_app_menu_command(&self, callback: Box<dyn FnMut(&dyn Action) -> bool>);
@@ -517,16 +335,6 @@ pub trait Platform: 'static {
     }
     /// Registers a callback invoked when the reported power mode changes.
     fn on_power_mode_change(&self, _callback: Box<dyn FnMut()>) {}
-
-    /// Sets the application's process-wide identity and user-visible name.
-    ///
-    /// The identifier is used for platform identity mechanisms such as the
-    /// Windows AppUserModelID. The name is used wherever the operating system
-    /// presents the application to the user. Call this once, early in startup,
-    /// before opening windows or posting notifications.
-    fn set_app_identity(&self, identifier: &str, name: &str) {
-        _ = (identifier, name);
-    }
 
     /// Posts a notification to the operating system's notification center.
     ///
@@ -562,9 +370,6 @@ pub trait Platform: 'static {
         _ = callback;
     }
 
-    fn compositor_name(&self) -> &'static str {
-        ""
-    }
     /// The environment of the display server a platform that can switch windowing modes is
     /// connected to. See [`App::graphical_environment`].
     fn graphical_environment(&self) -> Option<GraphicalEnvironment> {
@@ -584,29 +389,6 @@ pub trait Platform: 'static {
 
     fn should_auto_hide_scrollbars(&self) -> bool;
 
-    /// Reads only text representations, without normalization or file-path synthesis.
-    /// Unsupported platforms return no text. Implementations enforce `max_bytes` before retaining
-    /// external payloads, with an additional native transfer ceiling and deadline, and transfer
-    /// external payloads without blocking the calling thread. Dropping the task discards the
-    /// result.
-    fn read_selection_text(
-        &self,
-        _selection: ClipboardSelection,
-        _max_bytes: usize,
-    ) -> Task<Result<Option<String>, ClipboardReadError>> {
-        Task::ready(Ok(None))
-    }
-
-    /// Attempts to claim a selection. Missing native prerequisites leave retained contents intact.
-    /// Success means the request was submitted, without a compositor acknowledgment.
-    fn try_write_selection(
-        &self,
-        _selection: ClipboardSelection,
-        _item: ClipboardItem,
-    ) -> Result<(), ClipboardWriteError> {
-        Err(ClipboardWriteError::Unavailable)
-    }
-
     fn read_from_clipboard(&self) -> Option<ClipboardItem>;
     fn write_to_clipboard(&self, item: ClipboardItem);
 
@@ -620,19 +402,6 @@ pub trait Platform: 'static {
     fn read_from_clipboard_async(&self) -> Task<Result<Option<ClipboardItem>, ClipboardReadError>> {
         Task::ready(Ok(self.read_from_clipboard()))
     }
-
-    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
-    fn read_from_primary(&self) -> Option<ClipboardItem>;
-    /// Reads the primary selection, resolving once its contents are available.
-    ///
-    /// Platforms whose selection owners answer through a transfer override this method so that
-    /// the transfer does not block the calling thread.
-    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
-    fn read_from_primary_async(&self) -> Task<Result<Option<ClipboardItem>, ClipboardReadError>> {
-        Task::ready(Ok(self.read_from_primary()))
-    }
-    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
-    fn write_to_primary(&self, item: ClipboardItem);
 
     #[cfg(target_os = "macos")]
     fn read_from_find_pasteboard(&self) -> Option<ClipboardItem>;
@@ -794,265 +563,6 @@ impl Debug for DisplayId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "DisplayId({})", self.0)
     }
-}
-
-/// Which part of the window to resize
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ResizeEdge {
-    /// The top edge
-    Top,
-    /// The top right corner
-    TopRight,
-    /// The right edge
-    Right,
-    /// The bottom right corner
-    BottomRight,
-    /// The bottom edge
-    Bottom,
-    /// The bottom left corner
-    BottomLeft,
-    /// The left edge
-    Left,
-    /// The top left corner
-    TopLeft,
-}
-
-/// A type to describe the appearance of a window
-#[derive(Debug, Copy, Clone, Eq, PartialEq, Hash, Default)]
-pub enum WindowDecorations {
-    #[default]
-    /// Server side decorations
-    Server,
-    /// Client side decorations
-    Client,
-}
-
-/// A type to describe how this window is currently configured
-#[derive(Debug, Copy, Clone, Eq, PartialEq, Hash, Default)]
-pub enum Decorations {
-    /// The window is configured to use server side decorations
-    #[default]
-    Server,
-    /// The window is configured to use client side decorations
-    Client {
-        /// The edge tiling state
-        tiling: Tiling,
-    },
-}
-
-/// What window controls this platform supports
-#[derive(Debug, Copy, Clone, Eq, PartialEq, Hash)]
-pub struct WindowControls {
-    /// Whether this platform supports fullscreen
-    pub fullscreen: bool,
-    /// Whether this platform supports maximize
-    pub maximize: bool,
-    /// Whether this platform supports minimize
-    pub minimize: bool,
-    /// Whether this platform supports a window menu
-    pub window_menu: bool,
-}
-
-impl Default for WindowControls {
-    fn default() -> Self {
-        // Assume that we can do anything, unless told otherwise
-        Self {
-            fullscreen: true,
-            maximize: true,
-            minimize: true,
-            window_menu: true,
-        }
-    }
-}
-
-/// A window control button type used in [`WindowButtonLayout`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum WindowButton {
-    /// The minimize button
-    Minimize,
-    /// The maximize button
-    Maximize,
-    /// The close button
-    Close,
-}
-
-impl WindowButton {
-    /// Returns a stable element ID for rendering this button.
-    pub fn id(&self) -> &'static str {
-        match self {
-            WindowButton::Minimize => "minimize",
-            WindowButton::Maximize => "maximize",
-            WindowButton::Close => "close",
-        }
-    }
-
-    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
-    fn index(&self) -> usize {
-        match self {
-            WindowButton::Minimize => 0,
-            WindowButton::Maximize => 1,
-            WindowButton::Close => 2,
-        }
-    }
-}
-
-/// Maximum number of [`WindowButton`]s per side in the titlebar.
-pub const MAX_BUTTONS_PER_SIDE: usize = 3;
-
-/// Describes which [`WindowButton`]s appear on each side of the titlebar.
-///
-/// On Linux, this is read from the desktop environment's configuration
-/// (e.g. GNOME's `gtk-decoration-layout` gsetting) via [`WindowButtonLayout::parse`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct WindowButtonLayout {
-    /// Buttons on the left side of the titlebar.
-    pub left: [Option<WindowButton>; MAX_BUTTONS_PER_SIDE],
-    /// Buttons on the right side of the titlebar.
-    pub right: [Option<WindowButton>; MAX_BUTTONS_PER_SIDE],
-}
-
-#[cfg(any(target_os = "linux", target_os = "freebsd"))]
-impl WindowButtonLayout {
-    /// Returns Zed's built-in fallback button layout for Linux titlebars.
-    pub fn linux_default() -> Self {
-        Self {
-            left: [None; MAX_BUTTONS_PER_SIDE],
-            right: [
-                Some(WindowButton::Minimize),
-                Some(WindowButton::Maximize),
-                Some(WindowButton::Close),
-            ],
-        }
-    }
-
-    /// Parses a GNOME-style `button-layout` string (e.g. `"close,minimize:maximize"`).
-    pub fn parse(layout_string: &str) -> Result<Self> {
-        fn parse_side(
-            s: &str,
-            seen_buttons: &mut [bool; MAX_BUTTONS_PER_SIDE],
-            unrecognized: &mut Vec<String>,
-        ) -> [Option<WindowButton>; MAX_BUTTONS_PER_SIDE] {
-            let mut result = [None; MAX_BUTTONS_PER_SIDE];
-            let mut i = 0;
-            for name in s.split(',') {
-                let trimmed = name.trim();
-                if trimmed.is_empty() {
-                    continue;
-                }
-                let button = match trimmed {
-                    "minimize" => Some(WindowButton::Minimize),
-                    "maximize" => Some(WindowButton::Maximize),
-                    "close" => Some(WindowButton::Close),
-                    // Valid GNOME and GTK names that GPUI doesn't draw.
-                    "appmenu" | "menu" | "icon" | "spacer" => None,
-                    other => {
-                        unrecognized.push(other.to_string());
-                        None
-                    }
-                };
-                if let Some(button) = button {
-                    if seen_buttons[button.index()] {
-                        continue;
-                    }
-                    if let Some(slot) = result.get_mut(i) {
-                        *slot = Some(button);
-                        seen_buttons[button.index()] = true;
-                        i += 1;
-                    }
-                }
-            }
-            result
-        }
-
-        let (left_str, right_str) = layout_string.split_once(':').unwrap_or(("", layout_string));
-        let mut unrecognized = Vec::new();
-        let mut seen_buttons = [false; MAX_BUTTONS_PER_SIDE];
-        let layout = Self {
-            left: parse_side(left_str, &mut seen_buttons, &mut unrecognized),
-            right: parse_side(right_str, &mut seen_buttons, &mut unrecognized),
-        };
-
-        if !unrecognized.is_empty()
-            && layout.left.iter().all(Option::is_none)
-            && layout.right.iter().all(Option::is_none)
-        {
-            bail!(
-                "button layout string {:?} contains no valid buttons (unrecognized: {})",
-                layout_string,
-                unrecognized.join(", ")
-            );
-        }
-
-        Ok(layout)
-    }
-
-    /// Formats the layout back into a GNOME-style `button-layout` string.
-    #[cfg(test)]
-    pub fn format(&self) -> String {
-        fn format_side(buttons: &[Option<WindowButton>; MAX_BUTTONS_PER_SIDE]) -> String {
-            buttons
-                .iter()
-                .flatten()
-                .map(|button| match button {
-                    WindowButton::Minimize => "minimize",
-                    WindowButton::Maximize => "maximize",
-                    WindowButton::Close => "close",
-                })
-                .collect::<Vec<_>>()
-                .join(",")
-        }
-
-        format!("{}:{}", format_side(&self.left), format_side(&self.right))
-    }
-}
-
-/// A type to describe which sides of the window are currently tiled in some way
-#[derive(Debug, Copy, Clone, Eq, PartialEq, Hash, Default)]
-pub struct Tiling {
-    /// Whether the top edge is tiled
-    pub top: bool,
-    /// Whether the left edge is tiled
-    pub left: bool,
-    /// Whether the right edge is tiled
-    pub right: bool,
-    /// Whether the bottom edge is tiled
-    pub bottom: bool,
-}
-
-impl Tiling {
-    /// Initializes a [`Tiling`] type with all sides tiled
-    pub fn tiled() -> Self {
-        Self {
-            top: true,
-            left: true,
-            right: true,
-            bottom: true,
-        }
-    }
-
-    /// Whether any edge is tiled
-    pub fn is_tiled(&self) -> bool {
-        self.top || self.left || self.right || self.bottom
-    }
-}
-
-/// The frame a renderer draws around a client-decorated window, set with
-/// [`Window::set_client_frame`].
-///
-/// The window's shape is its bounds inset by `inset` on every untiled edge. After drawing a
-/// frame, the renderer clears the pixels outside the shape and draws `shadows` there. A corner
-/// is rounded only when both of its edges are untiled.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct ClientFrame {
-    /// The width of the area outside the shape on untiled edges, usually the value passed to
-    /// [`Window::set_client_inset`].
-    pub inset: Pixels,
-    /// The radius of the shape's rounded corners.
-    pub corner_radius: Pixels,
-    /// The window's tiled edges.
-    pub tiling: Tiling,
-    /// Drop shadows drawn outside the shape. Inset shadows are ignored.
-    pub shadows: SmallVec<[BoxShadow; 2]>,
 }
 
 /// Callbacks for the accessibility adapter.
@@ -1258,38 +768,8 @@ pub enum TextInputStateChange {
     ContentChanged,
 }
 
-/// An exported parent identifier and the native resources that keep it valid.
-///
-/// Retain this foreground-thread lease until the external child has closed. Clone the
-/// identifier string when sending a request to another thread; keep the lease on this thread.
-#[derive(Clone)]
-pub struct ExternalWindowParent {
-    identifier: SharedString,
-    _owner: Rc<dyn std::any::Any>,
-}
-
-impl ExternalWindowParent {
-    /// Creates an identifier while retaining its platform-owned export and display resources.
-    pub fn new(identifier: impl Into<SharedString>, owner: impl std::any::Any) -> Self {
-        Self {
-            identifier: identifier.into(),
-            _owner: Rc::new(owner),
-        }
-    }
-
-    /// The desktop protocol identifier, such as `x11:123` or `wayland:exported-handle`.
-    pub fn identifier(&self) -> &str {
-        self.identifier.as_ref()
-    }
-}
-
 #[expect(missing_docs)]
 pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
-    /// Exports this window as an external parent, retaining its native display resources.
-    fn export_external_parent(&self) -> Task<Option<ExternalWindowParent>> {
-        Task::ready(None)
-    }
-
     fn bounds(&self) -> Bounds<Pixels>;
     fn is_maximized(&self) -> bool;
     fn window_bounds(&self) -> WindowBounds;
@@ -1319,9 +799,7 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     ///
     /// `bounds` are relative to the top-left corner of the display named by `display_id`, or of
     /// the primary display when `display_id` is `None`, matching [`WindowOptions::window_bounds`].
-    /// Wayland applies only the size because the compositor controls placement and output selection.
-    /// X11 cannot move an existing window between separate screens. Other platforms without
-    /// programmatic window placement ignore the request.
+    /// Platforms without programmatic window placement ignore the request.
     fn set_bounds(&mut self, _bounds: Bounds<Pixels>, _display_id: Option<DisplayId>) {}
     fn scale_factor(&self) -> f32;
     fn appearance(&self) -> WindowAppearance;
@@ -1344,17 +822,8 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
         answers: &[PromptButton],
     ) -> Option<oneshot::Receiver<usize>>;
     fn activate(&self);
-    /// Activates this window with an activation token that another program passed to this
-    /// one, such as the token of a notification action or of another launch of this
-    /// application. Platforms without activation tokens activate the window.
-    fn activate_with_token(&self, _token: &str) {
-        self.activate();
-    }
     /// Requests that the operating system draw attention to this window.
     fn request_attention(&self) {}
-    /// Withdraws a request made with [`Self::request_attention`] before the window becomes
-    /// active, where the platform can withdraw one.
-    fn cancel_attention(&self) {}
     fn is_active(&self) -> bool;
     /// The current [`WindowVisibility`]. Read once when the window is created;
     /// afterwards changes arrive through [`Self::on_visibility_change`].
@@ -1381,18 +850,7 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     fn is_offering_key_equivalent(&self) -> bool {
         false
     }
-    /// The platform facts for the key event this window is delivering through its input
-    /// callback right now. GPUI calls it only from inside that callback.
-    fn native_key_event(&self) -> Option<NativeKeyEvent> {
-        None
-    }
     fn on_active_status_change(&self, callback: Box<dyn FnMut(bool)>);
-    /// Whether the native window system is currently interactively resizing this window.
-    fn is_live_resizing(&self) -> bool {
-        false
-    }
-    /// Registers native interactive-resize transitions. Unsupported platforms never invoke it.
-    fn on_live_resize_change(&self, _callback: Box<dyn FnMut(bool)>) {}
     /// Registers the callback invoked when [`Self::visibility`] changes. Only
     /// transitions are reported; the callback runs on the main thread outside
     /// of any window update.
@@ -1405,7 +863,6 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     /// outside of any window update.
     fn on_display_changed(&self, callback: Box<dyn FnMut()>);
     fn on_should_close(&self, callback: Box<dyn FnMut() -> bool>);
-    fn on_hit_test_window_control(&self, callback: Box<dyn FnMut() -> Option<WindowControlArea>>);
     fn on_close(&self, callback: Box<dyn FnOnce()>);
 
     /// Adds a platform view beneath the window's rendered content, hidden
@@ -1448,7 +905,6 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     ) {
     }
     fn on_appearance_changed(&self, callback: Box<dyn FnMut()>);
-    fn on_button_layout_changed(&self, _callback: Box<dyn FnMut()>) {}
     fn draw(&self, scene: &Scene);
     fn schedule_frame(&self) {}
     fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas>;
@@ -1482,15 +938,6 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     fn show_character_palette(&self) {}
     fn titlebar_double_click(&self, _is_resizable: bool, _is_minimizable: bool) {}
 
-    /// Performs a configured Linux titlebar click action. Other platforms leave it unhandled.
-    fn titlebar_click(
-        &self,
-        _button: crate::MouseButton,
-        _position: Point<Pixels>,
-        _is_resizable: bool,
-        _is_minimizable: bool,
-    ) {
-    }
     fn on_move_tab_to_new_window(&self, _callback: Box<dyn FnMut()>) {}
     fn on_merge_all_windows(&self, _callback: Box<dyn FnMut()>) {}
     fn on_select_previous_tab(&self, _callback: Box<dyn FnMut()>) {}
@@ -1506,15 +953,6 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     }
     fn restore_native_window_state(&self, _state: &[u8]) {}
 
-    #[cfg(target_os = "windows")]
-    fn get_raw_handle(&self) -> windows::Win32::Foundation::HWND;
-
-    // Linux specific methods
-    fn inner_window_bounds(&self) -> WindowBounds {
-        self.window_bounds()
-    }
-    fn request_decorations(&self, _decorations: WindowDecorations) {}
-    fn show_window_menu(&self, _position: Point<Pixels>) {}
     fn start_window_move(&self) {}
     fn can_start_external_drag(&self) -> bool {
         false
@@ -1522,28 +960,7 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     fn start_external_drag(&self, _payload: &ExternalDragPayload) -> bool {
         false
     }
-    fn start_window_resize(&self, _edge: ResizeEdge) {}
-    fn set_exclusive_zone(&self, _zone: Pixels) {}
-    #[cfg(all(any(target_os = "linux", target_os = "freebsd"), feature = "wayland"))]
-    fn set_exclusive_edge(&self, _edge: layer_shell::Anchor) {}
-    fn set_input_region(&self, _region: Option<&[Bounds<Pixels>]>) {}
-    fn window_decorations(&self) -> Decorations {
-        Decorations::Server
-    }
-    fn set_app_id(&mut self, _app_id: &str) {}
-    fn map_window(&mut self) -> anyhow::Result<()> {
-        Ok(())
-    }
-    fn window_controls(&self) -> WindowControls {
-        WindowControls::default()
-    }
-    /// Whether this window uses client decorations that can carry a transparent shadow gutter.
-    fn supports_transparent_client_frame(&self) -> bool {
-        false
-    }
 
-    fn set_client_inset(&self, _inset: Pixels) {}
-    fn set_client_corner_radii(&self, _radii: Corners<Pixels>) {}
     fn gpu_specs(&self) -> Option<GpuSpecs>;
 
     fn update_ime_position(&self, _bounds: Bounds<Pixels>);
@@ -1665,9 +1082,6 @@ pub struct GpuStatsUnsupported;
 pub type RunnableVariant = Runnable<RunnableMeta>;
 
 #[doc(hidden)]
-pub type TimerResolutionGuard = gpui_util::Deferred<Box<dyn FnOnce() + Send>>;
-
-#[doc(hidden)]
 pub enum TasksIncluded {
     OnlyCompleted,
     CompletedAndRunning,
@@ -1699,10 +1113,6 @@ pub trait PlatformDispatcher: Send + Sync {
 
     fn now(&self) -> Instant {
         Instant::now()
-    }
-
-    fn increase_timer_resolution(&self) -> TimerResolutionGuard {
-        gpui_util::defer(Box::new(|| {}))
     }
 
     fn prevent_app_nap(&self, _reason: &str) -> ActivityGuard {
@@ -2278,13 +1688,6 @@ pub struct AtlasTextureId {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(C)]
-#[cfg_attr(
-    all(
-        any(target_os = "linux", target_os = "freebsd"),
-        not(any(feature = "x11", feature = "wayland"))
-    ),
-    allow(dead_code)
-)]
 #[expect(missing_docs)]
 pub enum AtlasTextureKind {
     Monochrome = 0,
@@ -2317,13 +1720,6 @@ pub struct PlatformInputHandler {
 }
 
 #[expect(missing_docs)]
-#[cfg_attr(
-    all(
-        any(target_os = "linux", target_os = "freebsd"),
-        not(any(feature = "x11", feature = "wayland"))
-    ),
-    allow(dead_code)
-)]
 impl PlatformInputHandler {
     pub fn new(cx: AsyncWindowContext, handler: Box<dyn InputHandler>) -> Self {
         Self {
@@ -2356,7 +1752,6 @@ impl PlatformInputHandler {
             .flatten()
     }
 
-    #[cfg_attr(target_os = "windows", allow(dead_code))]
     pub fn marked_text_range(&mut self) -> Option<Range<usize>> {
         self.cx
             .update(|window, cx| self.handler.marked_text_range(window, cx))
@@ -2364,10 +1759,6 @@ impl PlatformInputHandler {
             .flatten()
     }
 
-    #[cfg_attr(
-        any(target_os = "linux", target_os = "freebsd", target_os = "windows"),
-        allow(dead_code)
-    )]
     pub fn text_for_range(
         &mut self,
         range_utf16: Range<usize>,
@@ -2410,7 +1801,6 @@ impl PlatformInputHandler {
             .ok();
     }
 
-    #[cfg_attr(target_os = "windows", allow(dead_code))]
     pub fn unmark_text(&mut self) {
         self.cx
             .update(|window, cx| self.handler.unmark_text(window, cx))
@@ -2948,23 +2338,8 @@ pub struct WindowOptions {
     /// The appearance of the window background.
     pub window_background: WindowBackgroundAppearance,
 
-    /// Application identifier of the window. Can by used by desktop environments to group applications together.
-    pub app_id: Option<String>,
-
     /// Window minimum size
     pub window_min_size: Option<Size<Pixels>>,
-
-    /// Whether to use client or server-side decorations on X11 and Wayland.
-    /// The platform may ignore requests it cannot satisfy.
-    pub window_decorations: Option<WindowDecorations>,
-
-    /// Shadow gutter outside client-decorated content. Linux backends reserve this at creation
-    /// only when a transparent client frame is supported. Bounds and minimum size remain visible
-    /// content dimensions. Other platforms ignore it.
-    pub client_inset: Pixels,
-
-    /// Icon image (X11 only)
-    pub icon: Option<Arc<image::RgbaImage>>,
 
     /// Tab group name, allows opening the window as a native tab on macOS 10.12+. Windows with the same tabbing identifier will be grouped together.
     pub tabbing_identifier: Option<String>,
@@ -2975,13 +2350,6 @@ pub struct WindowOptions {
 
 /// The variables that can be configured when creating a new window
 #[derive(Debug)]
-#[cfg_attr(
-    all(
-        any(target_os = "linux", target_os = "freebsd"),
-        not(any(feature = "x11", feature = "wayland"))
-    ),
-    allow(dead_code)
-)]
 #[allow(missing_docs)]
 pub struct WindowParams {
     /// Whether the window opens windowed, maximized or fullscreen, and its
@@ -2989,54 +2357,30 @@ pub struct WindowParams {
     pub window_bounds: WindowBounds,
 
     /// The titlebar configuration of the window
-    #[cfg_attr(feature = "wayland", allow(dead_code))]
     pub titlebar: Option<TitlebarOptions>,
 
     /// The kind of window to create
-    #[cfg_attr(any(target_os = "linux", target_os = "freebsd"), allow(dead_code))]
     pub kind: WindowKind,
 
     /// Whether the window should be movable by the user
-    #[cfg_attr(any(target_os = "linux", target_os = "freebsd"), allow(dead_code))]
     pub is_movable: bool,
 
     /// Whether the application owns dragging of the (custom) titlebar (macOS only)
-    #[cfg_attr(
-        any(target_os = "linux", target_os = "freebsd", target_os = "windows"),
-        allow(dead_code)
-    )]
     pub app_owns_titlebar_drag: bool,
 
     /// Whether the window should be resizable by the user
-    #[cfg_attr(any(target_os = "linux", target_os = "freebsd"), allow(dead_code))]
     pub is_resizable: bool,
 
     /// Whether the window should be minimized by the user
-    #[cfg_attr(any(target_os = "linux", target_os = "freebsd"), allow(dead_code))]
     pub is_minimizable: bool,
 
-    #[cfg_attr(
-        any(target_os = "linux", target_os = "freebsd", target_os = "windows"),
-        allow(dead_code)
-    )]
     pub focus: bool,
 
-    #[cfg_attr(any(target_os = "linux", target_os = "freebsd"), allow(dead_code))]
     pub show: bool,
 
-    /// An image to set as the window icon (x11 only)
-    #[cfg_attr(feature = "wayland", allow(dead_code))]
-    pub icon: Option<Arc<image::RgbaImage>>,
-
-    #[cfg_attr(feature = "wayland", allow(dead_code))]
     pub display_id: Option<DisplayId>,
 
-    #[cfg_attr(feature = "wayland", allow(dead_code))]
-    pub app_id: Option<String>,
-
     pub window_min_size: Option<Size<Pixels>>,
-    pub window_decorations: WindowDecorations,
-    pub client_inset: Pixels,
 
     #[cfg(target_os = "macos")]
     pub tabbing_identifier: Option<String>,
@@ -3102,11 +2446,7 @@ impl Default for WindowOptions {
             is_minimizable: true,
             display_id: None,
             window_background: WindowBackgroundAppearance::default(),
-            icon: None,
-            app_id: None,
             window_min_size: None,
-            window_decorations: None,
-            client_inset: Pixels::ZERO,
             tabbing_identifier: None,
             use_display_p3: false,
         }
@@ -3119,8 +2459,7 @@ pub struct TitlebarOptions {
     /// The initial title of the window
     pub title: Option<SharedString>,
 
-    /// Should the default system titlebar be hidden to allow for a custom-drawn titlebar? (macOS and Windows only)
-    /// Refer to [`WindowOptions::window_decorations`] on Linux
+    /// Should the default system titlebar be hidden to allow for a custom-drawn titlebar? (macOS only)
     pub appears_transparent: bool,
 
     /// The position of the macOS traffic light buttons
@@ -3137,21 +2476,8 @@ pub enum WindowKind {
     /// use sparingly!
     PopUp,
 
-    /// A parent-anchored, platform-native popup window for menus, comboboxes, context menus and
-    /// tooltips. Unlike [`WindowKind::PopUp`], it is positioned relative to a parent window.
-    ///
-    /// The popup's size comes from [`WindowOptions::window_bounds`], whose origin is ignored.
-    /// See [`popup::PopupOptions`] for the placement options. Platforms without a native
-    /// implementation reject it with [`popup::PopupNotSupportedError`].
-    AnchoredPopup(popup::PopupOptions),
-
     /// A floating window that appears on top of its parent window
     Floating,
-
-    /// A Wayland LayerShell window, used to draw overlays or backgrounds for applications such as
-    /// docks, notifications or wallpapers.
-    #[cfg(all(any(target_os = "linux", target_os = "freebsd"), feature = "wayland"))]
-    LayerShell(layer_shell::LayerShellOptions),
 
     /// A window that appears on top of its parent window and blocks interaction with it
     /// until the modal window is closed
@@ -3205,10 +2531,6 @@ pub enum WindowBackgroundAppearance {
     ///
     /// Not always supported.
     Blurred,
-    /// The Mica backdrop material, supported on Windows 11.
-    MicaBackdrop,
-    /// The Mica Alt backdrop material, supported on Windows 11.
-    MicaAltBackdrop,
 }
 
 /// Which see-through window backgrounds the platform can show in the current session.
@@ -3425,22 +2747,6 @@ pub struct ClipboardItem {
     pub entries: Vec<ClipboardEntry>,
 }
 
-/// An independently owned native text selection.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ClipboardSelection {
-    /// The selection used by ordinary Copy and Paste.
-    Clipboard,
-    /// The optional primary selection.
-    Primary,
-}
-
-/// A content-free failure to claim a native selection.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ClipboardWriteError {
-    /// Native ownership prerequisites or the selection capability are unavailable.
-    Unavailable,
-}
-
 /// An error produced by an asynchronous clipboard read, such as
 /// [`Platform::read_from_clipboard_async`].
 ///
@@ -3458,10 +2764,6 @@ pub enum ClipboardReadError {
     /// The clipboard contents could not be converted into a
     /// [`ClipboardItem`].
     UnsupportedContent,
-    /// The clipboard owner did not complete the transfer before the read deadline.
-    TimedOut,
-    /// The clipboard contents exceed the read's byte limit.
-    TooLarge,
 }
 
 impl std::fmt::Display for ClipboardReadError {
@@ -3474,8 +2776,6 @@ impl std::fmt::Display for ClipboardReadError {
             Self::UnsupportedContent => {
                 formatter.write_str("the clipboard contents are unsupported")
             }
-            Self::TimedOut => formatter.write_str("the clipboard read timed out"),
-            Self::TooLarge => formatter.write_str("the clipboard contents exceed the byte limit"),
         }
     }
 }
@@ -3506,7 +2806,6 @@ impl ClipboardItem {
         Self {
             entries: vec![ClipboardEntry::String(ClipboardString {
                 text,
-                html: None,
                 metadata: Some(metadata),
             })],
         }
@@ -3557,42 +2856,7 @@ impl ClipboardItem {
         }
     }
 
-    /// Returns only explicit text entries within the byte limit, without synthesizing paths.
-    /// An item without text entries has no text.
-    pub fn bounded_text(&self, max_bytes: usize) -> Result<Option<String>, ClipboardReadError> {
-        let mut length = 0usize;
-        let mut has_text = false;
-        for entry in &self.entries {
-            if let ClipboardEntry::String(string) = entry {
-                has_text = true;
-                length = length
-                    .checked_add(string.text.len())
-                    .filter(|length| *length <= max_bytes)
-                    .ok_or(ClipboardReadError::TooLarge)?;
-            }
-        }
-        if !has_text {
-            return Ok(None);
-        }
-        let mut text = String::with_capacity(length);
-        for entry in &self.entries {
-            if let ClipboardEntry::String(string) = entry {
-                text.push_str(&string.text);
-            }
-        }
-        Ok(Some(text))
-    }
-
-    /// If this item is one string, returns its HTML alternate without changing its plain text.
-    pub fn html(&self) -> Option<&str> {
-        match self.entries.as_slice() {
-            [ClipboardEntry::String(string)] => string.html.as_deref(),
-            _ => None,
-        }
-    }
-
     /// If this item is one ClipboardEntry::String, returns its metadata.
-    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
     pub fn metadata(&self) -> Option<&String> {
         match self.entries().first() {
             Some(ClipboardEntry::String(clipboard_string)) if self.entries.len() == 1 => {
@@ -3988,8 +3252,6 @@ impl Image {
 /// A clipboard item that should be copied to the clipboard
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ClipboardString {
-    /// An optional HTML alternate for this same plain-text selection.
-    pub html: Option<String>,
     /// The text content.
     pub text: String,
     /// Optional metadata associated with this clipboard string.
@@ -4002,14 +3264,7 @@ impl ClipboardString {
         Self {
             text,
             metadata: None,
-            html: None,
         }
-    }
-
-    /// Add HTML as an alternate representation of this same plain-text selection.
-    pub fn with_html(mut self, html: String) -> Self {
-        self.html = Some(html);
-        self
     }
 
     /// Return a new clipboard item with the metadata replaced by the given metadata,
@@ -4039,7 +3294,6 @@ impl ClipboardString {
             .and_then(|m| serde_json::from_str(m).ok())
     }
 
-    #[cfg_attr(any(target_os = "linux", target_os = "freebsd"), allow(dead_code))]
     /// Compute a hash of the given text for clipboard change detection.
     pub fn text_hash(text: &str) -> u64 {
         let mut hasher = SeaHasher::new();
@@ -4053,7 +3307,6 @@ impl From<String> for ClipboardString {
         Self {
             text: value,
             metadata: None,
-            html: None,
         }
     }
 }
@@ -4492,10 +3745,9 @@ mod frame_signal_tests {
     }
 }
 
-#[cfg(all(test, any(target_os = "linux", target_os = "freebsd")))]
-mod tests {
+#[cfg(test)]
+mod refresh_interval_tests {
     use super::*;
-    use gpui_util::collections::FxHashSet;
 
     #[test]
     fn test_refresh_interval_from_hz() {
@@ -4510,252 +3762,5 @@ mod tests {
         for unknown in [0.0, -60.0, f64::NAN, f64::INFINITY] {
             assert_eq!(refresh_interval_from_hz(unknown), None);
         }
-    }
-
-    #[test]
-    fn bounded_clipboard_text_preserves_bytes_without_path_fallback() {
-        let item = ClipboardItem {
-            entries: vec![
-                ClipboardEntry::ExternalPaths(crate::ExternalPaths(
-                    vec!["/tmp/fixture".into()].into(),
-                )),
-                ClipboardEntry::String(ClipboardString::new("a\r\n".into())),
-                ClipboardEntry::String(ClipboardString::new("é".into())),
-            ],
-        };
-        assert_eq!(item.bounded_text(5), Ok(Some("a\r\né".to_owned())));
-        assert_eq!(item.bounded_text(4), Err(ClipboardReadError::TooLarge));
-        assert_eq!(
-            ClipboardItem::new_string(String::new()).bounded_text(0),
-            Ok(Some(String::new()))
-        );
-        let files = ClipboardItem {
-            entries: vec![ClipboardEntry::ExternalPaths(crate::ExternalPaths(
-                vec!["/tmp/fixture".into()].into(),
-            ))],
-        };
-        assert_eq!(files.bounded_text(1024), Ok(None));
-    }
-
-    #[test]
-    fn clipboard_html_alternate_keeps_plain_text_and_metadata() {
-        let string = ClipboardString::new("plain <text>".into())
-            .with_json_metadata("selection")
-            .with_html("<pre>plain &lt;text&gt;</pre>".into());
-        let item = ClipboardItem::from(ClipboardEntry::String(string));
-        assert_eq!(item.text().as_deref(), Some("plain <text>"));
-        assert_eq!(item.metadata().map(String::as_str), Some("\"selection\""));
-        assert_eq!(item.html(), Some("<pre>plain &lt;text&gt;</pre>"));
-        assert_eq!(ClipboardItem::new_string("plain".into()).html(), None);
-    }
-
-    #[test]
-    fn external_parent_lease_retains_native_owner_until_last_clone() {
-        struct Owner(Rc<std::cell::Cell<bool>>);
-        impl Drop for Owner {
-            fn drop(&mut self) {
-                self.0.set(true);
-            }
-        }
-        let released = Rc::new(std::cell::Cell::new(false));
-        let parent = ExternalWindowParent::new("wayland:fixture", Owner(released.clone()));
-        let child = parent.clone();
-        drop(parent);
-        assert_eq!(child.identifier(), "wayland:fixture");
-        assert!(!released.get());
-        drop(child);
-        assert!(released.get());
-    }
-
-    #[test]
-    fn test_window_button_layout_parse_standard() {
-        let layout = WindowButtonLayout::parse("close,minimize:maximize").unwrap();
-        assert_eq!(
-            layout.left,
-            [
-                Some(WindowButton::Close),
-                Some(WindowButton::Minimize),
-                None
-            ]
-        );
-        assert_eq!(layout.right, [Some(WindowButton::Maximize), None, None]);
-    }
-
-    #[test]
-    fn test_window_button_layout_parse_right_only() {
-        let layout = WindowButtonLayout::parse("minimize,maximize,close").unwrap();
-        assert_eq!(layout.left, [None, None, None]);
-        assert_eq!(
-            layout.right,
-            [
-                Some(WindowButton::Minimize),
-                Some(WindowButton::Maximize),
-                Some(WindowButton::Close)
-            ]
-        );
-    }
-
-    #[test]
-    fn test_window_button_layout_parse_left_only() {
-        let layout = WindowButtonLayout::parse("close,minimize,maximize:").unwrap();
-        assert_eq!(
-            layout.left,
-            [
-                Some(WindowButton::Close),
-                Some(WindowButton::Minimize),
-                Some(WindowButton::Maximize)
-            ]
-        );
-        assert_eq!(layout.right, [None, None, None]);
-    }
-
-    #[test]
-    fn test_window_button_layout_parse_with_whitespace() {
-        let layout = WindowButtonLayout::parse(" close , minimize : maximize ").unwrap();
-        assert_eq!(
-            layout.left,
-            [
-                Some(WindowButton::Close),
-                Some(WindowButton::Minimize),
-                None
-            ]
-        );
-        assert_eq!(layout.right, [Some(WindowButton::Maximize), None, None]);
-    }
-
-    #[test]
-    fn test_window_button_layout_parse_empty() {
-        let layout = WindowButtonLayout::parse("").unwrap();
-        assert_eq!(layout.left, [None, None, None]);
-        assert_eq!(layout.right, [None, None, None]);
-    }
-
-    #[test]
-    fn test_window_button_layout_parse_intentionally_empty() {
-        let layout = WindowButtonLayout::parse(":").unwrap();
-        assert_eq!(layout.left, [None, None, None]);
-        assert_eq!(layout.right, [None, None, None]);
-    }
-
-    #[test]
-    fn test_window_button_layout_parse_invalid_buttons() {
-        let layout = WindowButtonLayout::parse("close,invalid,minimize:maximize,foo").unwrap();
-        assert_eq!(
-            layout.left,
-            [
-                Some(WindowButton::Close),
-                Some(WindowButton::Minimize),
-                None
-            ]
-        );
-        assert_eq!(layout.right, [Some(WindowButton::Maximize), None, None]);
-    }
-
-    #[test]
-    fn test_window_button_layout_parse_deduplicates_same_side_buttons() {
-        let layout = WindowButtonLayout::parse("close,close,minimize").unwrap();
-        assert_eq!(
-            layout.right,
-            [
-                Some(WindowButton::Close),
-                Some(WindowButton::Minimize),
-                None
-            ]
-        );
-        assert_eq!(layout.format(), ":close,minimize");
-    }
-
-    #[test]
-    fn test_window_button_layout_parse_deduplicates_buttons_across_sides() {
-        let layout = WindowButtonLayout::parse("close:maximize,close,minimize").unwrap();
-        assert_eq!(layout.left, [Some(WindowButton::Close), None, None]);
-        assert_eq!(
-            layout.right,
-            [
-                Some(WindowButton::Maximize),
-                Some(WindowButton::Minimize),
-                None
-            ]
-        );
-
-        let button_ids: Vec<_> = layout
-            .left
-            .iter()
-            .chain(layout.right.iter())
-            .flatten()
-            .map(WindowButton::id)
-            .collect();
-        let unique_button_ids = button_ids.iter().copied().collect::<FxHashSet<_>>();
-        assert_eq!(unique_button_ids.len(), button_ids.len());
-        assert_eq!(layout.format(), "close:maximize,minimize");
-    }
-
-    #[test]
-    fn test_window_button_layout_parse_gnome_style() {
-        let layout = WindowButtonLayout::parse("close").unwrap();
-        assert_eq!(layout.left, [None, None, None]);
-        assert_eq!(layout.right, [Some(WindowButton::Close), None, None]);
-    }
-
-    #[test]
-    fn test_window_button_layout_parse_elementary_style() {
-        let layout = WindowButtonLayout::parse("close:maximize").unwrap();
-        assert_eq!(layout.left, [Some(WindowButton::Close), None, None]);
-        assert_eq!(layout.right, [Some(WindowButton::Maximize), None, None]);
-    }
-
-    #[test]
-    fn test_window_button_layout_round_trip() {
-        let cases = [
-            "close:minimize,maximize",
-            "minimize,maximize,close:",
-            ":close",
-            "close:",
-            "close:maximize",
-            ":",
-        ];
-
-        for case in cases {
-            let layout = WindowButtonLayout::parse(case).unwrap();
-            assert_eq!(layout.format(), case, "Round-trip failed for: {}", case);
-        }
-    }
-
-    #[test]
-    fn test_window_button_layout_linux_default() {
-        let layout = WindowButtonLayout::linux_default();
-        assert_eq!(layout.left, [None, None, None]);
-        assert_eq!(
-            layout.right,
-            [
-                Some(WindowButton::Minimize),
-                Some(WindowButton::Maximize),
-                Some(WindowButton::Close)
-            ]
-        );
-
-        let round_tripped = WindowButtonLayout::parse(&layout.format()).unwrap();
-        assert_eq!(round_tripped, layout);
-    }
-
-    #[test]
-    fn test_window_button_layout_parse_all_invalid() {
-        assert!(WindowButtonLayout::parse("asdfghjkl").is_err());
-    }
-
-    #[test]
-    fn test_window_button_layout_parse_only_undrawn_gnome_buttons() {
-        for case in ["appmenu:", "menu:spacer", "icon:appmenu"] {
-            let layout = WindowButtonLayout::parse(case).unwrap();
-            assert_eq!(layout.left, [None, None, None], "{case}");
-            assert_eq!(layout.right, [None, None, None], "{case}");
-        }
-    }
-
-    #[test]
-    fn test_window_button_layout_parse_undrawn_left_with_drawn_right() {
-        let layout = WindowButtonLayout::parse("appmenu:close").unwrap();
-        assert_eq!(layout.left, [None, None, None]);
-        assert_eq!(layout.right, [Some(WindowButton::Close), None, None]);
     }
 }

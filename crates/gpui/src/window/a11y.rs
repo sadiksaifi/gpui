@@ -7,17 +7,9 @@
 //! ## Architecture
 //!
 //! ```text
-//!                              ┌────────────────────────────────┐   ┌─────────────────────┐
-//!                           ┌─▶│ AccessKit Adapter (MacOS)      │◀─▶│ MacOS System APIs   │
-//!                           │  └────────────────────────────────┘   └─────────────────────┘
-//!                           │
-//! ┌──────┐   ┌───────────┐  │  ┌────────────────────────────────┐   ┌─────────────────────┐
-//! │ GPUI │◀─▶│ AccessKit │◀─┼─▶│ AccessKit Adapter (Windows)    │◀─▶│ Windows System APIs │
-//! └──────┘   └───────────┘  │  └────────────────────────────────┘   └─────────────────────┘
-//!                           │
-//!                           │  ┌────────────────────────────────┐   ┌─────────────────────┐
-//!                           └─▶│ AccessKit Adapter (Linux)      │◀─▶│ dbus                │
-//!                              └────────────────────────────────┘   └─────────────────────┘
+//! ┌──────┐   ┌───────────┐   ┌───────────────────────────┐   ┌───────────────────┐
+//! │ GPUI │◀─▶│ AccessKit │◀─▶│ AccessKit Adapter (macOS) │◀─▶│ macOS System APIs │
+//! └──────┘   └───────────┘   └───────────────────────────┘   └───────────────────┘
 //! ```
 //!
 //! In order for GPUI apps to be usable for people using assistive technology,
@@ -184,11 +176,13 @@ pub(crate) struct A11yActivation {
 
 impl A11yActivation {
     /// Records that the adapter activated and replaced its tree.
+    #[cfg(any(test, not(target_family = "wasm")))]
     pub(crate) fn activate(&self) {
         self.generation.fetch_add(1, Ordering::SeqCst);
         self.active.store(true, Ordering::SeqCst);
     }
 
+    #[cfg(any(test, not(target_family = "wasm")))]
     pub(crate) fn deactivate(&self) {
         self.active.store(false, Ordering::SeqCst);
     }

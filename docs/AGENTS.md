@@ -47,7 +47,7 @@ group them under headings in `SUMMARY.md`, and format Markdown with Prettier at
   `toml` and `sh` blocks for commands and config and test them by hand.
 - Don't use Zed-specific annotations such as `{#kb}`, `{#action}`,
   `json [settings]`, or `json [keymap]`. Only show shortcuts where an example
-  binds them, and give both macOS and Linux/Windows keys if they differ.
+  binds them, and give both macOS and web keys if they differ.
 - Use released version numbers, not `version = "*"`. Keep paths and commands
   usable from the GPUI repository or the reader's own project.
 

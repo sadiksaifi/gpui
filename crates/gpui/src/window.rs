@@ -9,24 +9,23 @@ use crate::taffy::TaffyLayoutEngine;
 use crate::{
     Action, AnyDrag, AnyElement, AnyImageCache, AnyTooltip, AnyView, App, AppContext, Arena, Asset,
     AsyncWindowContext, AtlasKey, AtlasTextureId, AtlasTile, AvailableSpace, Background,
-    BorderStyle, Bounds, BoxShadow, Capslock, ClientFrame, Context, Corners, CursorHideMode,
-    CursorStyle, Decorations, DevicePixels, DispatchActionListener, DispatchNodeId, DispatchTree,
-    DisplayId, Edges, Effect, Entity, EntityId, EventEmitter, FileDropEvent, FontId, Global,
-    GlobalElementId, GlyphId, GpuSpecs, Hsla, ImageId, InputHandler, InputPreference, IsZero,
-    KeyBinding, KeyContext, KeyDownEvent, KeyEvent, Keystroke, KeystrokeEvent, LayoutId,
-    LineLayoutIndex, Modifiers, ModifiersChangedEvent, MonochromeSprite, MouseButton, MouseEvent,
-    MouseMoveEvent, MouseUpEvent, NativeKeyEvent, PaintedPath, Path, PathHash, Pixels,
-    PlatformAtlas, PlatformDisplay, PlatformInput, PlatformInputHandler, PlatformWindow, Point,
-    PolychromeSprite, Priority, PromptButton, PromptLevel, Quad, Render, RenderGlyphParams,
-    RenderImage, RenderImageParams, RenderSvgParams, Replay, ResizeEdge, SMOOTH_SVG_SCALE_FACTOR,
-    SUBPIXEL_VARIANTS_X, SUBPIXEL_VARIANTS_Y, ScaledClientFrame, ScaledPixels, Scene, Shadow,
-    SharedString, Size, SpriteAnimation, SpriteAnimationId, StrikethroughStyle, Style,
+    BorderStyle, Bounds, BoxShadow, Capslock, Context, Corners, CursorHideMode, CursorStyle,
+    DevicePixels, DispatchActionListener, DispatchNodeId, DispatchTree, DisplayId, Edges, Effect,
+    Entity, EntityId, EventEmitter, FileDropEvent, FontId, Global, GlobalElementId, GlyphId,
+    GpuSpecs, Hsla, ImageId, InputHandler, InputPreference, IsZero, KeyBinding, KeyContext,
+    KeyDownEvent, KeyEvent, Keystroke, KeystrokeEvent, LayoutId, LineLayoutIndex, Modifiers,
+    ModifiersChangedEvent, MonochromeSprite, MouseButton, MouseEvent, MouseMoveEvent, MouseUpEvent,
+    PaintedPath, Path, PathHash, Pixels, PlatformAtlas, PlatformDisplay, PlatformInput,
+    PlatformInputHandler, PlatformWindow, Point, PolychromeSprite, Priority, PromptButton,
+    PromptLevel, Quad, Render, RenderGlyphParams, RenderImage, RenderImageParams, RenderSvgParams,
+    Replay, SMOOTH_SVG_SCALE_FACTOR, SUBPIXEL_VARIANTS_X, SUBPIXEL_VARIANTS_Y, ScaledPixels, Scene,
+    Shadow, SharedString, Size, SpriteAnimation, SpriteAnimationId, StrikethroughStyle, Style,
     SubpixelSprite, Subscription, SystemWindowTab, SystemWindowTabController, TabStopMap, Task,
     TextInputConfiguration, TextInputStateChange, TextRenderingMode, TextStyle,
     TextStyleRefinement, ThermalState, TransformationMatrix, Underline, UnderlineStyle,
-    WindowAppearance, WindowBackgroundAppearance, WindowBounds, WindowControls, WindowDecorations,
-    WindowInsets, WindowOptions, WindowParams, WindowTextSystem, WindowVisibility, point,
-    prelude::*, px, rems, size, transparent_black,
+    WindowAppearance, WindowBackgroundAppearance, WindowBounds, WindowInsets, WindowOptions,
+    WindowParams, WindowTextSystem, WindowVisibility, point, prelude::*, px, rems, size,
+    transparent_black,
 };
 
 use crate::gestures::{GestureTuning, RecognizedTouchGesture, TouchGestureRecognizer};
@@ -772,19 +771,6 @@ pub(crate) struct HitTest {
     pub(crate) hover_hitbox_count: usize,
 }
 
-/// A type of window control area that corresponds to the platform window.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum WindowControlArea {
-    /// An area that allows dragging of the platform window.
-    Drag,
-    /// An area that allows closing of the platform window.
-    Close,
-    /// An area that allows maximizing of the platform window.
-    Max,
-    /// An area that allows minimizing of the platform window.
-    Min,
-}
-
 /// An identifier for a [Hitbox] which also includes [HitboxBehavior].
 #[derive(Copy, Clone, Debug, Eq, PartialEq, Hash)]
 pub struct HitboxId(u64);
@@ -1069,7 +1055,6 @@ pub(crate) struct Frame {
     pub(crate) dispatch_tree: DispatchTree,
     pub(crate) scene: Scene,
     pub(crate) hitboxes: Vec<Hitbox>,
-    pub(crate) window_control_hitboxes: Vec<(WindowControlArea, Hitbox)>,
     pub(crate) deferred_draws: Vec<DeferredDraw>,
     pub(crate) input_handlers: Vec<Option<PlatformInputHandler>>,
     pub(crate) tooltip_requests: Vec<Option<TooltipRequest>>,
@@ -1127,7 +1112,6 @@ impl Frame {
             dispatch_tree,
             scene: Scene::default(),
             hitboxes: Vec::new(),
-            window_control_hitboxes: Vec::new(),
             deferred_draws: Vec::new(),
             input_handlers: Vec::new(),
             tooltip_requests: Vec::new(),
@@ -1159,7 +1143,6 @@ impl Frame {
         self.cursor_styles.clear();
         self.painted_images.clear();
         self.hitboxes.clear();
-        self.window_control_hitboxes.clear();
         self.deferred_draws.clear();
         self.tab_stops.clear();
         self.focus = None;
@@ -1595,15 +1578,12 @@ pub struct Window {
     modifiers: Modifiers,
     capslock: Capslock,
     offering_key_equivalent: bool,
-    native_key_event: Option<NativeKeyEvent>,
     scale_factor: f32,
     pub(crate) bounds_observers: SingleSubscriberSet<AnyObserver>,
     appearance: WindowAppearance,
     pub(crate) appearance_observers: SingleSubscriberSet<AnyObserver>,
-    pub(crate) button_layout_observers: SingleSubscriberSet<AnyObserver>,
     active: Rc<Cell<bool>>,
     visibility: WindowVisibility,
-    live_resize_observers: SingleSubscriberSet<Box<dyn FnMut(bool, &mut Window, &mut App) -> bool>>,
     pub(crate) visibility_observers:
         SingleSubscriberSet<Box<dyn FnMut(WindowVisibility, &mut Window, &mut App) -> bool>>,
     hovered: Rc<Cell<bool>>,
@@ -1632,8 +1612,6 @@ pub struct Window {
     pending_modifier: ModifierState,
     pub(crate) pending_input_observers: SingleSubscriberSet<AnyObserver>,
     prompt: Option<RenderablePromptHandle>,
-    pub(crate) client_inset: Option<Pixels>,
-    client_frame: Option<ClientFrame>,
     /// The hitbox that has captured the pointer, if any.
     /// While captured, mouse events route to this hitbox regardless of hit testing.
     captured_hitbox: Option<HitboxId>,
@@ -1988,15 +1966,7 @@ impl Window {
             is_minimizable,
             display_id,
             window_background,
-            app_id,
             window_min_size,
-            window_decorations,
-            client_inset,
-            #[cfg_attr(
-                not(any(target_os = "linux", target_os = "freebsd")),
-                allow(unused_variables)
-            )]
-            icon,
             #[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
             tabbing_identifier,
             #[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
@@ -2026,7 +1996,7 @@ impl Window {
                 .map(Window::window_bounds);
             default_bounds(active_window_bounds, display.as_deref())
         });
-        let mut platform_window = cx.platform.open_window(
+        let platform_window = cx.platform.open_window(
             handle,
             WindowParams {
                 window_bounds,
@@ -2040,10 +2010,6 @@ impl Window {
                 show,
                 display_id,
                 window_min_size,
-                window_decorations: window_decorations.unwrap_or(WindowDecorations::Server),
-                client_inset,
-                app_id: app_id.clone(),
-                icon,
                 #[cfg(target_os = "macos")]
                 tabbing_identifier,
                 #[cfg(target_os = "macos")]
@@ -2079,8 +2045,6 @@ impl Window {
         let next_frame_callbacks: Rc<RefCell<Vec<FrameCallback>>> = Default::default();
         let input_rate_tracker = Rc::new(RefCell::new(InputRateTracker::default()));
 
-        platform_window
-            .request_decorations(window_decorations.unwrap_or(WindowDecorations::Server));
         platform_window.set_background_appearance(window_background);
 
         let accessibility_force_disabled = cx.accessibility_force_disabled;
@@ -2266,11 +2230,8 @@ impl Window {
                 // unwinds. Remember force_render so the deferred frame still
                 // bypasses the view cache.
                 //
-                // Returning here skips `complete_frame`, which on Wayland would
-                // stall the window's frame callbacks (no `surface.commit()`) —
-                // but calling it would hit the App borrow panic above, and this
-                // branch is unreachable there in practice: only Windows pumps
-                // platform events (and thus requests frames) mid-draw.
+                // Returning here skips `complete_frame`, since calling it would hit
+                // the App borrow panic above.
                 if draw_in_progress() {
                     log::debug!("deferring re-entrant window draw request");
                     deferred_force_render |= request_frame_options.force_render;
@@ -2546,20 +2507,6 @@ impl Window {
                     .detach();
             }
         }));
-        platform_window.on_button_layout_changed(Box::new({
-            let mut cx = cx.to_async();
-            move || {
-                handle
-                    .update(&mut cx, |_, window, cx| window.button_layout_changed(cx))
-                    .with_context(|| {
-                        format!(
-                            "handling button layout change for window {:?}",
-                            handle.window_id()
-                        )
-                    })
-                    .log_err();
-            }
-        }));
         platform_window.on_active_status_change(Box::new({
             let mut cx = cx.to_async();
             move |active| {
@@ -2586,20 +2533,6 @@ impl Window {
                             "handling active status change for window {:?}",
                             handle.window_id()
                         )
-                    })
-                    .log_err();
-            }
-        }));
-        platform_window.on_live_resize_change(Box::new({
-            let mut cx = cx.to_async();
-            move |resizing| {
-                handle
-                    .update(&mut cx, |_, window, cx| {
-                        window
-                            .live_resize_observers
-                            .clone()
-                            .retain(|callback| callback(resizing, window, cx));
-                        window.refresh();
                     })
                     .log_err();
             }
@@ -2642,9 +2575,8 @@ impl Window {
             Box::new(move |event| {
                 handle
                     .update(&mut cx, |_, window, cx| {
-                        let native_key_event = window.platform_window.native_key_event();
                         let offering = window.platform_window.is_offering_key_equivalent();
-                        window.with_key_dispatch_context(native_key_event, offering, |window| {
+                        window.with_key_dispatch_context(offering, |window| {
                             window.dispatch_input(event, cx)
                         })
                     })
@@ -2653,28 +2585,6 @@ impl Window {
                     })
                     .log_err()
                     .unwrap_or(DispatchEventResult::default())
-            })
-        });
-        platform_window.on_hit_test_window_control({
-            let mut cx = cx.to_async();
-            Box::new(move || {
-                handle
-                    .update(&mut cx, |_, window, _cx| {
-                        for (area, hitbox) in &window.rendered_frame.window_control_hitboxes {
-                            if window.mouse_hit_test.ids.contains(&hitbox.id) {
-                                return Some(*area);
-                            }
-                        }
-                        None
-                    })
-                    .with_context(|| {
-                        format!(
-                            "hit-testing window controls for window {:?}",
-                            handle.window_id()
-                        )
-                    })
-                    .log_err()
-                    .unwrap_or(None)
             })
         });
         platform_window.on_hit_test_native_view({
@@ -2781,12 +2691,6 @@ impl Window {
             })
         });
 
-        if let Some(app_id) = app_id {
-            platform_window.set_app_id(&app_id);
-        }
-
-        platform_window.map_window().unwrap();
-
         Ok(Window {
             handle,
             invalidator,
@@ -2835,15 +2739,12 @@ impl Window {
             modifiers,
             capslock,
             offering_key_equivalent: false,
-            native_key_event: None,
             scale_factor,
             bounds_observers: SingleSubscriberSet::new(),
             appearance,
             appearance_observers: SingleSubscriberSet::new(),
-            button_layout_observers: SingleSubscriberSet::new(),
             active,
             visibility,
-            live_resize_observers: SingleSubscriberSet::new(),
             visibility_observers: SingleSubscriberSet::new(),
             hovered,
             needs_present,
@@ -2869,8 +2770,6 @@ impl Window {
             pending_modifier: ModifierState::default(),
             pending_input_observers: SingleSubscriberSet::new(),
             prompt: None,
-            client_inset: None,
-            client_frame: None,
             image_cache_stack: Vec::new(),
             captured_hitbox: None,
             #[cfg(any(feature = "inspector", debug_assertions))]
@@ -3024,23 +2923,6 @@ impl Window {
         self.visibility
     }
 
-    /// Whether the native window system is currently interactively resizing this window.
-    pub fn is_live_resizing(&self) -> bool {
-        self.platform_window.is_live_resizing()
-    }
-
-    /// Observes native interactive-resize transitions.
-    pub fn observe_live_resize(
-        &self,
-        mut callback: impl FnMut(bool, &mut Window, &mut App) + 'static,
-    ) -> Subscription {
-        self.live_resize_observers
-            .insert(Box::new(move |resizing, window, cx| {
-                callback(resizing, window, cx);
-                true
-            }))
-    }
-
     /// Whether frames drawn for this window will be shown.
     ///
     /// This is not the window's shown/hidden state: a shown window that is
@@ -3068,18 +2950,6 @@ impl Window {
         mut callback: impl FnMut(&mut Window, &mut App) + 'static,
     ) -> Subscription {
         self.appearance_observers
-            .insert(Box::new(move |window, cx| {
-                callback(window, cx);
-                true
-            }))
-    }
-
-    /// Registers a callback to be invoked when the window button layout changes.
-    pub fn observe_button_layout_changed(
-        &self,
-        mut callback: impl FnMut(&mut Window, &mut App) + 'static,
-    ) -> Subscription {
-        self.button_layout_observers
             .insert(Box::new(move |window, cx| {
                 callback(window, cx);
                 true
@@ -3230,46 +3100,6 @@ impl Window {
         self.platform_window.is_maximized()
     }
 
-    /// request a certain window decoration (Wayland)
-    pub fn request_decorations(&self, decorations: WindowDecorations) {
-        self.platform_window.request_decorations(decorations);
-    }
-
-    /// Set the exclusive zone for a layer-shell surface: how much screen space it
-    /// reserves so other surfaces avoid occluding it (e.g. a panel reserving space).
-    /// Positive values reserve that distance from the anchored edge, 0 lets the
-    /// surface be moved out of others' exclusive zones, and -1 ignores reserved
-    /// space and may extend under other surfaces. (Wayland layer-shell windows only)
-    pub fn set_exclusive_zone(&self, zone: Pixels) {
-        self.platform_window.set_exclusive_zone(zone);
-    }
-
-    /// Set which anchored edge a layer-shell surface's exclusive zone applies to.
-    /// This is only needed to disambiguate a corner-anchored surface; otherwise the
-    /// edge is deduced from the anchor. The edge must be a single edge the surface
-    /// is anchored to, or it is ignored. (Wayland layer-shell windows only)
-    #[cfg(all(any(target_os = "linux", target_os = "freebsd"), feature = "wayland"))]
-    pub fn set_exclusive_edge(&self, edge: crate::layer_shell::Anchor) {
-        self.platform_window.set_exclusive_edge(edge);
-    }
-
-    /// Start an interactive window resize operation if this window is resizable.
-    pub fn start_window_resize(&self, edge: ResizeEdge) {
-        if self.is_resizable {
-            self.platform_window.start_window_resize(edge);
-        }
-    }
-
-    /// Linux (wayland) only: Set the window's input region, the area that receives pointer
-    /// and touch input. Events outside it pass through to whatever is below the window.
-    ///
-    /// - `Some(rects)` restricts input to the union of `rects`, in window coordinates.
-    /// - `Some(&[])` is an empty region, so the window receives no pointer or touch input.
-    /// - `None` resets the region to the default, so the whole window receives input again.
-    pub fn set_input_region(&self, region: Option<&[Bounds<Pixels>]>) {
-        self.platform_window.set_input_region(region);
-    }
-
     /// Return the `WindowBounds` to indicate that how a window should be opened
     /// after it has been closed
     pub fn window_bounds(&self) -> WindowBounds {
@@ -3278,11 +3108,6 @@ impl Window {
 
     pub(crate) fn display_id(&self) -> Option<DisplayId> {
         self.display_id
-    }
-
-    /// Return the `WindowBounds` excluding insets (Wayland and X11)
-    pub fn inner_window_bounds(&self) -> WindowBounds {
-        self.platform_window.inner_window_bounds()
     }
 
     /// Encode the window's native restorable state into an opaque blob.
@@ -3707,9 +3532,7 @@ impl Window {
     ///
     /// `bounds` are relative to the top-left corner of the display named by `display_id`, or of
     /// the primary display when `display_id` is `None`, matching [`WindowOptions::window_bounds`].
-    /// Wayland applies only the size because the compositor controls placement and output selection.
-    /// X11 cannot move an existing window between separate screens. Other platforms without
-    /// programmatic window placement ignore the request.
+    /// Platforms without programmatic window placement ignore the request.
     pub fn set_bounds(&mut self, bounds: Bounds<Pixels>, display_id: Option<DisplayId>) {
         self.platform_window.set_bounds(bounds, display_id);
     }
@@ -3730,12 +3553,6 @@ impl Window {
         self.appearance = self.platform_window.appearance();
 
         self.appearance_observers
-            .clone()
-            .retain(|callback| callback(self, cx));
-    }
-
-    pub(crate) fn button_layout_changed(&mut self, cx: &mut App) {
-        self.button_layout_observers
             .clone()
             .retain(|callback| callback(self, cx));
     }
@@ -3799,15 +3616,7 @@ impl Window {
     /// that currently owns the mouse cursor.
     /// On mac, this is equivalent to `is_window_active`.
     pub fn is_window_hovered(&self) -> bool {
-        if cfg!(any(
-            target_os = "windows",
-            target_os = "linux",
-            target_os = "freebsd"
-        )) {
-            self.hovered.get()
-        } else {
-            self.is_window_active()
-        }
+        self.is_window_active()
     }
 
     /// Toggle zoom on the window.
@@ -3815,55 +3624,11 @@ impl Window {
         self.platform_window.zoom();
     }
 
-    /// Opens the native title bar context menu, useful when implementing client side decorations (Wayland and X11)
-    pub fn show_window_menu(&self, position: Point<Pixels>) {
-        self.platform_window.show_window_menu(position)
-    }
-
-    /// Handle window movement for Linux and macOS.
-    /// Tells the compositor to take control of window movement (Wayland and X11)
+    /// Starts moving the window with the pointer (macOS only).
     ///
     /// Events may not be received during a move operation.
     pub fn start_window_move(&self) {
         self.platform_window.start_window_move()
-    }
-
-    /// When using client side decorations, set this to the width of the invisible decorations (Wayland and X11)
-    pub fn set_client_inset(&mut self, inset: Pixels) {
-        self.client_inset = Some(inset);
-        self.platform_window.set_client_inset(inset);
-    }
-
-    /// Sets the client-drawn corner radii so platform effects can match the window's shape.
-    pub fn set_client_corner_radii(&mut self, radii: Corners<Pixels>) {
-        self.platform_window.set_client_corner_radii(radii);
-    }
-
-    /// Whether the actual native decoration mode supports a transparent client frame.
-    pub fn supports_transparent_client_frame(&self) -> bool {
-        self.platform_window.supports_transparent_client_frame()
-    }
-
-    /// Returns the client_inset value by [`Self::set_client_inset`].
-    pub fn client_inset(&self) -> Option<Pixels> {
-        self.client_inset
-    }
-
-    /// Sets the frame the renderer draws around a client-decorated window after every
-    /// element: it clears the pixels outside the window's rounded shape and draws the frame's
-    /// shadows there. `None` removes the frame.
-    ///
-    /// Supported by the WGPU renderer (Linux and FreeBSD). Other renderers ignore it.
-    pub fn set_client_frame(&mut self, frame: Option<ClientFrame>) {
-        if self.client_frame != frame {
-            self.client_frame = frame;
-            self.refresh();
-        }
-    }
-
-    /// Returns whether the title bar window controls need to be rendered by the application (Wayland and X11)
-    pub fn window_decorations(&self) -> Decorations {
-        self.platform_window.window_decorations()
     }
 
     /// Returns whether this window is resizable.
@@ -3874,11 +3639,6 @@ impl Window {
     /// Returns whether this window is minimizable.
     pub fn is_minimizable(&self) -> bool {
         self.is_minimizable
-    }
-
-    /// Returns the controls supported by the platform.
-    pub fn window_controls(&self) -> WindowControls {
-        self.platform_window.window_controls()
     }
 
     /// Updates the window's title at the platform level.
@@ -3897,11 +3657,6 @@ impl Window {
     #[cfg(target_os = "macos")]
     pub fn set_native_titlebar_visibility(&self, visible: bool) {
         self.platform_window.set_native_titlebar_visibility(visible);
-    }
-
-    /// Sets the application identifier.
-    pub fn set_app_id(&mut self, app_id: &str) {
-        self.platform_window.set_app_id(app_id);
     }
 
     /// Sets the window background appearance.
@@ -4369,29 +4124,17 @@ impl Window {
         self.offering_key_equivalent
     }
 
-    /// The platform facts for the key-down, key-up or modifiers-changed event being dispatched
-    /// right now, for listeners and actions that need more than the portable [`Keystroke`].
-    ///
-    /// Returns `None` outside the dispatch of a platform key event, for synthetic, simulated and
-    /// replayed keystrokes, and on platforms that do not report these facts.
-    pub fn native_key_event(&self) -> Option<NativeKeyEvent> {
-        self.native_key_event
-    }
-
-    /// Runs `f` with the platform facts and the key-equivalent offer phase of the input event
-    /// being dispatched. Synthetic, simulated and replayed keystrokes pass `None` and `false`.
+    /// Runs `f` with the key-equivalent offer phase of the input event being dispatched.
+    /// Synthetic, simulated and replayed keystrokes pass `false`.
     fn with_key_dispatch_context<R>(
         &mut self,
-        native_key_event: Option<NativeKeyEvent>,
         offering_key_equivalent: bool,
         f: impl FnOnce(&mut Self) -> R,
     ) -> R {
-        let outer_native_key_event = mem::replace(&mut self.native_key_event, native_key_event);
         let outer_offering =
             mem::replace(&mut self.offering_key_equivalent, offering_key_equivalent);
         let result = f(self);
         self.offering_key_equivalent = outer_offering;
-        self.native_key_event = outer_native_key_event;
         result
     }
 
@@ -4460,9 +4203,6 @@ impl Window {
                 self.glyph_cache.clear();
             }
             self.draw_roots(cx);
-            self.next_frame.scene.client_frame = self.client_frame.as_ref().and_then(|frame| {
-                ScaledClientFrame::new(frame, self.viewport_size, self.scale_factor())
-            });
             #[cfg(feature = "profiler")]
             {
                 let viewport_size = self.viewport_size;
@@ -6856,14 +6596,6 @@ impl Window {
         hitbox
     }
 
-    /// Set a hitbox which will act as a control area of the platform window.
-    ///
-    /// This method should only be called as part of the paint phase of element drawing.
-    pub fn insert_window_control_hitbox(&mut self, area: WindowControlArea, hitbox: Hitbox) {
-        self.invalidator.debug_assert_paint();
-        self.next_frame.window_control_hitboxes.push((area, hitbox));
-    }
-
     /// Sets the key context for the current element. This context will be used to translate
     /// keybindings into actions.
     ///
@@ -7120,7 +6852,7 @@ impl Window {
     /// Dispatch a given keystroke as though the user had typed it.
     /// You can create a keystroke with Keystroke::parse("").
     pub fn dispatch_keystroke(&mut self, keystroke: Keystroke, cx: &mut App) -> bool {
-        self.with_key_dispatch_context(None, false, |window| {
+        self.with_key_dispatch_context(false, |window| {
             window.dispatch_simulated_keystroke(keystroke, cx)
         })
     }
@@ -7166,11 +6898,8 @@ impl Window {
     }
 
     /// Dispatch a mouse, keyboard, or touch event on the window.
-    ///
-    /// The event is synthetic, so [`Self::native_key_event`] reports nothing while it
-    /// dispatches, even when a listener for a platform key event dispatches it.
     pub fn dispatch_event(&mut self, event: PlatformInput, cx: &mut App) -> DispatchEventResult {
-        self.with_key_dispatch_context(None, false, |window| window.dispatch_input(event, cx))
+        self.with_key_dispatch_context(false, |window| window.dispatch_input(event, cx))
     }
 
     /// Dispatches an event in the key dispatch context its caller has set up.
@@ -7196,8 +6925,8 @@ impl Window {
             PlatformInput::FileDrop(
                 FileDropEvent::Entered { .. } | FileDropEvent::Submit { .. },
             ) => InputModality::Mouse,
-            // X11 reports drag motion before it knows whether the drag carries files, so only an
-            // established file drag counts.
+            // Drag motion can arrive before it is known whether the drag carries files, so only
+            // an established file drag counts.
             PlatformInput::FileDrop(FileDropEvent::Pending { .. }) if cx.active_drag.is_some() => {
                 InputModality::Mouse
             }
@@ -8067,10 +7796,8 @@ impl Window {
 
     fn replay_pending_input(&mut self, replays: SmallVec<[Replay; 1]>, cx: &mut App) {
         // Replayed keystrokes were typed before the event being dispatched now, so that event's
-        // platform facts do not describe them.
-        self.with_key_dispatch_context(None, false, |window| {
-            window.dispatch_replayed_input(replays, cx)
-        })
+        // key-equivalent offer does not apply to them.
+        self.with_key_dispatch_context(false, |window| window.dispatch_replayed_input(replays, cx))
     }
 
     fn dispatch_replayed_input(&mut self, replays: SmallVec<[Replay; 1]>, cx: &mut App) {
@@ -8278,32 +8005,9 @@ impl Window {
         self.platform_window.activate();
     }
 
-    /// Exports this window for external desktop dialogs. Retain the returned lease while
-    /// a dialog uses its identifier; exporting is unavailable on unsupported platforms.
-    pub fn export_external_parent(&self) -> Task<Option<crate::ExternalWindowParent>> {
-        self.platform_window.export_external_parent()
-    }
-
-    /// Focuses the current window and brings it to the foreground with an activation token
-    /// that another program passed to this one, such as the token of a notification action
-    /// or of another launch of this application.
-    ///
-    /// On Wayland the token is an xdg-activation token; on X11 it is a startup notification
-    /// ID. Platforms without activation tokens behave like [`Self::activate_window`].
-    pub fn activate_window_with_token(&self, token: &str) {
-        self.platform_window.activate_with_token(token);
-    }
-
     /// Requests that the operating system draw attention to this window.
     pub fn request_attention(&self) {
         self.platform_window.request_attention();
-    }
-
-    /// Withdraws a request made with [`Self::request_attention`] before the window becomes
-    /// active. X11 clears the urgency hint; other platforms keep the request until the
-    /// window is activated.
-    pub fn cancel_attention(&self) {
-        self.platform_window.cancel_attention();
     }
 
     /// Minimize the current window at the platform level.
@@ -8605,32 +8309,12 @@ impl Window {
     /// Performs the desktop's titlebar double-click action, such as zooming or minimizing the
     /// window, following the user's system setting.
     ///
-    /// Call this when the user double-clicks a client-drawn titlebar. Supported on macOS and
-    /// Linux (Wayland and X11); a no-op elsewhere. Actions the window does not allow, such as
+    /// Call this when the user double-clicks a client-drawn titlebar. Supported on macOS;
+    /// a no-op elsewhere. Actions the window does not allow, such as
     /// zooming a non-resizable window, do nothing.
     pub fn titlebar_double_click(&self) {
         self.platform_window
             .titlebar_double_click(self.is_resizable, self.is_minimizable);
-    }
-
-    /// Performs the Linux desktop's configured middle-click titlebar action.
-    pub fn titlebar_middle_click(&self) {
-        self.platform_window.titlebar_click(
-            MouseButton::Middle,
-            self.mouse_position(),
-            self.is_resizable,
-            self.is_minimizable,
-        );
-    }
-
-    /// Performs the Linux desktop's configured right-click titlebar action.
-    pub fn titlebar_right_click(&self, position: Point<Pixels>) {
-        self.platform_window.titlebar_click(
-            MouseButton::Right,
-            position,
-            self.is_resizable,
-            self.is_minimizable,
-        );
     }
 
     /// Gets the window's title at the platform level.
@@ -8942,7 +8626,6 @@ impl Window {
                 }
             });
         } else if let Some(event) = event.downcast_ref::<crate::ScrollEvent>() {
-            // This should be kept in sync with SCROLL_LINES in x11 platform.
             const SCROLL_LINES: f32 = 3.0;
             const SCROLL_PIXELS_PER_LAYER: f32 = 36.0;
             let delta_y = event
@@ -11567,7 +11250,7 @@ mod tests {
             "a drop keeps the pointer over the window"
         );
 
-        // X11 reports drag motion and exit for a drag that never offered files.
+        // A drag that never offered files still reports motion and exit.
         let still_keyboard = cx
             .update_window(window, |_, window, cx| {
                 window.dispatch_event(
@@ -13881,10 +13564,9 @@ mod tests {
 
     #[gpui::test]
     fn test_window_management_requests_are_recorded(cx: &mut TestAppContext) {
-        use crate::{ResizeEdge, TestWindowRequest};
+        use crate::TestWindowRequest;
 
         let handle = cx.add_window(|_, _| EmptyView);
-        let menu_position = point(px(4.), px(8.));
         cx.update_window(handle.into(), |_, window, _| {
             window.minimize_window();
             window.zoom_window();
@@ -13892,8 +13574,6 @@ mod tests {
             window.zoom_window();
             assert!(!window.is_maximized());
             window.start_window_move();
-            window.start_window_resize(ResizeEdge::BottomRight);
-            window.show_window_menu(menu_position);
             window.titlebar_double_click();
         })
         .unwrap();
@@ -13905,8 +13585,6 @@ mod tests {
                 TestWindowRequest::Zoom,
                 TestWindowRequest::Zoom,
                 TestWindowRequest::StartWindowMove,
-                TestWindowRequest::StartWindowResize(ResizeEdge::BottomRight),
-                TestWindowRequest::ShowWindowMenu(menu_position),
                 TestWindowRequest::TitlebarDoubleClick {
                     is_resizable: true,
                     is_minimizable: true,
@@ -13916,40 +13594,8 @@ mod tests {
     }
 
     #[gpui::test]
-    fn test_native_titlebar_clicks_forward_button_position_and_window_capabilities(
-        cx: &mut TestAppContext,
-    ) {
-        let handle = cx.add_window(|_, _| EmptyView);
-        let position = point(px(8.0), px(16.0));
-        cx.update_window(handle.into(), |_, window, _| {
-            window.titlebar_middle_click();
-            window.titlebar_right_click(position);
-        })
-        .unwrap();
-        let requests = cx.window_requests(handle.into());
-        assert!(matches!(
-            &requests[0],
-            crate::TestWindowRequest::TitlebarClick {
-                button: MouseButton::Middle,
-                is_resizable: true,
-                is_minimizable: true,
-                ..
-            }
-        ));
-        assert_eq!(
-            requests[1],
-            crate::TestWindowRequest::TitlebarClick {
-                button: MouseButton::Right,
-                position,
-                is_resizable: true,
-                is_minimizable: true
-            }
-        );
-    }
-
-    #[gpui::test]
     fn test_window_management_requests_respect_window_capabilities(cx: &mut TestAppContext) {
-        use crate::{ResizeEdge, TestWindowRequest, WindowBounds};
+        use crate::{TestWindowRequest, WindowBounds};
 
         let bounds = Bounds::new(point(px(0.), px(0.)), size(px(400.), px(300.)));
         let handle = cx
@@ -13968,7 +13614,6 @@ mod tests {
         cx.update_window(handle.into(), |_, window, _| {
             assert!(window.is_maximized());
             assert_eq!(window.window_bounds(), WindowBounds::Maximized(bounds));
-            window.start_window_resize(ResizeEdge::Left);
             window.titlebar_double_click();
         })
         .unwrap();
@@ -13982,82 +13627,6 @@ mod tests {
                     is_minimizable: false,
                 },
             ]
-        );
-    }
-
-    #[gpui::test]
-    fn test_simulated_decorations_and_window_controls(cx: &mut TestAppContext) {
-        use crate::{Decorations, Tiling, WindowControls};
-
-        let handle = cx.add_window(|_, _| EmptyView);
-        let appearance_changes = Rc::new(Cell::new(0));
-        let _subscription = cx
-            .update_window(handle.into(), |_, window, _| {
-                assert_eq!(window.window_decorations(), Decorations::Server);
-                assert_eq!(window.window_controls(), WindowControls::default());
-                let appearance_changes = appearance_changes.clone();
-                window.observe_window_appearance(move |_, _| {
-                    appearance_changes.set(appearance_changes.get() + 1)
-                })
-            })
-            .unwrap();
-
-        let decorations = Decorations::Client {
-            tiling: Tiling {
-                left: true,
-                ..Tiling::default()
-            },
-        };
-        let window_controls = WindowControls {
-            fullscreen: false,
-            maximize: false,
-            minimize: true,
-            window_menu: true,
-        };
-        cx.simulate_window_decorations_change(handle.into(), decorations);
-        cx.run_until_parked();
-        cx.simulate_window_controls(handle.into(), window_controls);
-
-        cx.update_window(handle.into(), |_, window, _| {
-            assert_eq!(window.window_decorations(), decorations);
-            assert_eq!(window.window_controls(), window_controls);
-        })
-        .unwrap();
-        assert_eq!(appearance_changes.get(), 2);
-    }
-
-    #[gpui::test]
-    fn test_simulated_button_layout_notifies_every_window(cx: &mut TestAppContext) {
-        use crate::{MAX_BUTTONS_PER_SIDE, WindowButton, WindowButtonLayout};
-
-        assert_eq!(cx.update(|cx| cx.button_layout()), None);
-        let windows: [AnyWindowHandle; 2] = [
-            cx.add_window(|_, _| EmptyView).into(),
-            cx.add_window(|_, _| EmptyView).into(),
-        ];
-        let notifications = Rc::new(RefCell::new(Vec::new()));
-        let _subscriptions = windows.map(|handle| {
-            cx.update_window(handle, |_, window, _| {
-                let notifications = notifications.clone();
-                window.observe_button_layout_changed(move |_, cx| {
-                    notifications
-                        .borrow_mut()
-                        .push((handle, cx.button_layout()))
-                })
-            })
-            .unwrap()
-        });
-
-        let layout = WindowButtonLayout {
-            left: [None; MAX_BUTTONS_PER_SIDE],
-            right: [Some(WindowButton::Close), None, None],
-        };
-        cx.simulate_button_layout(Some(layout));
-
-        assert_eq!(cx.update(|cx| cx.button_layout()), Some(layout));
-        assert_eq!(
-            *notifications.borrow(),
-            vec![(windows[0], Some(layout)), (windows[1], Some(layout))]
         );
     }
 

@@ -24,7 +24,7 @@ use crate::{
     MouseButton, MouseClickEvent, MouseDownEvent, MouseExitEvent, MouseMoveEvent,
     MousePressureEvent, MouseUpEvent, OngoingScroll, Overflow, ParentElement, PinchEvent, Pixels,
     Point, Render, ScrollEvent, SharedString, Size, Style, StyleRefinement, Styled, Task,
-    TooltipId, TouchPhase, Visibility, Window, WindowControlArea, point, px, size,
+    TooltipId, TouchPhase, Visibility, Window, point, px, size,
 };
 use gpui_util::{ResultExt, collections::FxHashMap};
 use refineable::Refineable;
@@ -767,12 +767,6 @@ impl Interactivity {
         self.hitbox_behavior = HitboxBehavior::BlockMouse;
     }
 
-    /// Set the bounds of this element as a window control area for the platform window.
-    /// The imperative API equivalent to [`InteractiveElement::window_control_area`]
-    pub fn window_control_area(&mut self, area: WindowControlArea) {
-        self.window_control = Some(area);
-    }
-
     /// Block non-scroll mouse interactions with elements behind this element's hitbox.
     /// The imperative API equivalent to [`InteractiveElement::block_mouse_except_scroll`].
     ///
@@ -1302,13 +1296,6 @@ pub trait InteractiveElement: Sized {
         self
     }
 
-    /// Set the bounds of this element as a window control area for the platform window.
-    /// The fluent API equivalent to [`Interactivity::window_control_area`].
-    fn window_control_area(mut self, area: WindowControlArea) -> Self {
-        self.interactivity().window_control_area(area);
-        self
-    }
-
     /// Block non-scroll mouse interactions with elements behind this element's hitbox.
     /// The fluent API equivalent to [`Interactivity::block_mouse_except_scroll`].
     ///
@@ -1370,9 +1357,8 @@ pub trait StatefulInteractiveElement: InteractiveElement {
     ///
     /// Unlike the GPUI element ID, this value is visible outside the process.
     /// Keep it stable and unique within its accessibility tree.
-    /// AccessKit maps it to platform identifiers where supported, including
-    /// UIA `AutomationId` on Windows, `AXIdentifier` on macOS, and AT-SPI
-    /// `AccessibleId` on Linux stacks whose deployed adapter exposes it.
+    /// AccessKit maps it to platform identifiers where supported, such as
+    /// `AXIdentifier` on macOS.
     fn accessibility_id(mut self, id: impl Into<SharedString>) -> Self {
         self.interactivity().aria.author_id = Some(id.into());
         self
@@ -2318,7 +2304,6 @@ pub struct Interactivity {
     pub(crate) hover_listener_mode: HoverListenerMode,
     pub(crate) tooltip_builder: Option<TooltipBuilder>,
     pub(crate) tooltip_show_delay: Option<Duration>,
-    pub(crate) window_control: Option<WindowControlArea>,
     pub(crate) hitbox_behavior: HitboxBehavior,
     pub(crate) tab_index: Option<isize>,
     pub(crate) tab_group: bool,
@@ -2555,7 +2540,6 @@ impl Interactivity {
 
     fn should_insert_hitbox(&self, style: &Style, window: &Window, cx: &App) -> bool {
         self.hitbox_behavior != HitboxBehavior::Normal
-            || self.window_control.is_some()
             || style.mouse_cursor.is_some()
             || self.group.is_some()
             || self.scroll_offset.is_some()
@@ -2737,13 +2721,6 @@ impl Interactivity {
 
                                             if let Some(group) = self.group.clone() {
                                                 GroupHitboxes::push(group, hitbox.id, cx);
-                                            }
-
-                                            if let Some(area) = self.window_control {
-                                                window.insert_window_control_hitbox(
-                                                    area,
-                                                    hitbox.clone(),
-                                                );
                                             }
 
                                             self.paint_mouse_listeners(

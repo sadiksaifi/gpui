@@ -48,8 +48,7 @@ pub const TASK_POLL_FLOOR: Duration = Duration::from_micros(100);
 pub const FRAME_DEADLINE: Duration = Duration::from_secs(1);
 
 /// Growth in [`system_suspended_time`] below this is attributed to reading
-/// its two clocks separately (on Windows both advance only on the system
-/// tick, up to 15.6 ms), not to a suspend. A real suspend, including freezing
+/// its two clocks separately, not to a suspend. A real suspend, including freezing
 /// and thawing processes around it, takes far longer.
 const MIN_DETECTED_SUSPEND: Duration = Duration::from_millis(50);
 
@@ -583,7 +582,7 @@ impl ForegroundJournalWriter {
     //
     // Power notifications arrive on the foreground thread, so work that was
     // running when the system suspended finishes before its notification is
-    // handled (and on Windows the notification may never arrive).
+    // handled.
     fn detect_suspend(&mut self, at: Instant) {
         let Some(suspended_time) = (self.read_suspended_time)() else {
             return;
@@ -903,13 +902,6 @@ pub(crate) fn observe_power(cx: &App) {
 /// memory the kernel maps into the process, without a syscall.
 fn system_suspended_time() -> Option<Duration> {
     cfg_select! {
-        any(target_os = "linux", target_os = "android") => {
-            // CLOCK_BOOTTIME is CLOCK_MONOTONIC plus time spent suspended:
-            // https://man7.org/linux/man-pages/man2/clock_gettime.2.html
-            let awake = read_clock(libc::CLOCK_MONOTONIC)?;
-            let total = read_clock(libc::CLOCK_BOOTTIME)?;
-            Some(total.saturating_sub(awake))
-        }
         target_os = "macos" => {
             use std::sync::OnceLock;
 
@@ -944,42 +936,8 @@ fn system_suspended_time() -> Option<Duration> {
                 u128::from(total.saturating_sub(awake)) * u128::from(numer) / u128::from(denom);
             Some(Duration::from_nanos(u64::try_from(nanos).ok()?))
         }
-        target_os = "windows" => {
-            use windows::Win32::System::WindowsProgramming::{
-                QueryInterruptTime, QueryUnbiasedInterruptTime,
-            };
-            let mut awake = 0;
-            // SAFETY: `awake` is a valid, writable u64.
-            if !unsafe { QueryUnbiasedInterruptTime(&mut awake) }.as_bool() {
-                return None;
-            }
-            // SAFETY: no preconditions.
-            let total = unsafe { QueryInterruptTime() };
-            // Both count 100 ns units; unbiased interrupt time excludes sleep and
-            // hibernation:
-            // https://learn.microsoft.com/en-us/windows/win32/sysinfo/interrupt-time
-            Some(Duration::from_nanos(
-                total.saturating_sub(awake).saturating_mul(100),
-            ))
-        }
         _ => None,
     }
-}
-
-#[cfg(any(target_os = "linux", target_os = "android"))]
-fn read_clock(clock: libc::clockid_t) -> Option<Duration> {
-    let mut time = libc::timespec {
-        tv_sec: 0,
-        tv_nsec: 0,
-    };
-    // SAFETY: `time` is a valid, writable timespec.
-    if unsafe { libc::clock_gettime(clock, &mut time) } != 0 {
-        return None;
-    }
-    Some(Duration::new(
-        u64::try_from(time.tv_sec).ok()?,
-        u32::try_from(time.tv_nsec).ok()?,
-    ))
 }
 
 pub(crate) fn record_power_transition(state: PowerState) {

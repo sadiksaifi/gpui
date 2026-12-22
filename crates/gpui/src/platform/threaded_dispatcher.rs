@@ -18,7 +18,7 @@ const MIN_THREADS: usize = 2;
 ///
 /// Background tasks run in parallel on a pool of worker threads and timers fire
 /// in real time on a dedicated timer thread, mirroring the production
-/// dispatchers (see `LinuxDispatcher`). Main-thread tasks are queued until the
+/// dispatchers. Main-thread tasks are queued until the
 /// creating thread drains them via [`Self::run_until_idle`], since there is no
 /// platform run loop pumping them.
 ///
@@ -453,8 +453,7 @@ impl PlatformDispatcher for ThreadedDispatcher {
         if let Err(error) = self.main_sender.send(priority, runnable) {
             // The main receiver lives as long as this dispatcher, so a failed
             // send means we're mid-teardown. The runnable may wrap a !Send
-            // future, so forget it rather than dropping it on this thread
-            // (mirrors LinuxDispatcher).
+            // future, so forget it rather than dropping it on this thread.
             std::mem::forget(error);
             return;
         }

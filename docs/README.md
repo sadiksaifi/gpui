@@ -42,9 +42,7 @@ cargo build --locked -p gpui --examples
 cargo test --locked -p gpui --example testing --features test-support
 ```
 
-The examples need the native build dependencies for your platform.
-[`linux-deps`](../.github/actions/linux-deps/action.yml) lists the packages CI
-installs on Ubuntu.
+The examples need the [native build dependencies](src/platforms/macos.md#system-dependencies).
 
 ## Add a chapter
 

@@ -18,7 +18,7 @@ use gpui::{
     PlatformDisplay, PlatformInput, PlatformInputHandler, PlatformWindow, Point, PromptButton,
     PromptLevel, RequestFrameOptions, Scene, Size, TextInputConfiguration, TextInputStateChange,
     TouchEvent, TouchId, TouchPhase, WindowAppearance, WindowBackgroundAppearance, WindowBounds,
-    WindowControlArea, WindowInsets, WindowParams, WindowVisibility, px, size,
+    WindowInsets, WindowParams, WindowVisibility, px, size,
 };
 use gpui_platform_apple::{
     main_thread_marker,
@@ -273,8 +273,6 @@ pub(crate) struct IosWindowState {
     moved_callback: CallbackSlot<Box<dyn FnMut()>>,
     /// Callback for should close
     should_close_callback: CallbackSlot<Box<dyn FnMut() -> bool>>,
-    /// Callback for hit test
-    hit_test_callback: CallbackSlot<Box<dyn FnMut() -> Option<WindowControlArea>>>,
     /// Callback for close
     close_callback: CallbackSlot<Box<dyn FnOnce()>>,
     /// Callback for appearance changes
@@ -437,7 +435,6 @@ impl IosWindow {
             resize_callback: CallbackSlot::default(),
             moved_callback: CallbackSlot::default(),
             should_close_callback: CallbackSlot::default(),
-            hit_test_callback: CallbackSlot::default(),
             close_callback: CallbackSlot::default(),
             appearance_changed_callback: CallbackSlot::default(),
             insets_changed_callback: CallbackSlot::default(),
@@ -990,10 +987,6 @@ impl PlatformWindow for IosWindow {
 
     fn on_should_close(&self, callback: Box<dyn FnMut() -> bool>) {
         self.should_close_callback.set(callback);
-    }
-
-    fn on_hit_test_window_control(&self, callback: Box<dyn FnMut() -> Option<WindowControlArea>>) {
-        self.hit_test_callback.set(callback);
     }
 
     fn on_close(&self, callback: Box<dyn FnOnce()>) {

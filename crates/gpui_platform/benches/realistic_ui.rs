@@ -22,7 +22,7 @@
 //! Set `GPUI_BENCH_SCENE_STATS=1` to print the scene's primitive counts.
 //!
 //! Text needs the platform's real text system: `--features bench-support` enables
-//! CoreText (`font-kit`) on macOS and `CosmicTextSystem` on Linux automatically.
+//! CoreText (`font-kit`) on macOS automatically.
 //! Setup asserts the frame is text-heavy, so a build without one fails instead of
 //! measuring an empty frame.
 //!

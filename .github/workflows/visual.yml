@@ -1,13 +1,7 @@
 name: Visual
 
-# Renders the scenes of `gpui_visual_tests` on Linux, macOS and Windows once a
-# day and compares them with a baseline in two ways:
-#
-# - Each platform's images with the same platform's baseline images. Any pixel
-#   that changed fails.
-# - The platforms with each other. Platforms antialias text differently, so
-#   this fails only when two platforms' images differ in more pixels than they
-#   did in the baseline.
+# Renders the scenes of `gpui_visual_tests` on macOS once a day and compares
+# them with a baseline. Any pixel that changed fails.
 #
 # The baseline changes only when someone promotes a run's images: start this
 # workflow by hand with `promote_run` set to that run's ID. A failing run's
@@ -43,13 +37,9 @@ env:
 jobs:
   render:
     if: github.repository == 'zed-industries/gpui' && !inputs.promote_run
-    name: Render (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
+    name: Render
+    runs-on: macos-15
     timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-22.04, macos-15, windows-2022]
     steps:
       - &checkout
         name: Check out repository
@@ -64,9 +54,6 @@ jobs:
           r2-access-key-id: ${{ vars.ENABLE_R2_SCCACHE == 'true' && secrets.R2_ACCESS_KEY_ID || '' }}
           r2-secret-access-key: ${{ vars.ENABLE_R2_SCCACHE == 'true' && secrets.R2_SECRET_ACCESS_KEY || '' }}
           bucket: ${{ vars.ENABLE_R2_SCCACHE == 'true' && vars.SCCACHE_BUCKET || '' }}
-      - name: Install Linux dependencies
-        if: runner.os == 'Linux'
-        uses: ./.github/actions/linux-deps
       - name: Download the CJK font
         shell: bash
         run: bash crates/gpui_visual_tests/fonts/fetch-cjk-font.sh
@@ -130,8 +117,8 @@ jobs:
           retention-days: 30
           path: visual/report
           if-no-files-found: warn
-      # Without a baseline, today's images become it, but only if every
-      # platform rendered.
+      # Without a baseline, today's images become it, but only if they all
+      # rendered.
       - name: Start the baseline
         if: ${{ !cancelled() && needs.render.result == 'success' }}
         shell: bash

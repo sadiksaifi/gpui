@@ -3,7 +3,7 @@ use crate::{
     DummyKeyboardMapper, ForegroundExecutor, Keymap, OwnedMenu, Platform, PlatformDisplay,
     PlatformHeadlessRenderer, PlatformKeyboardLayout, PlatformKeyboardMapper, PlatformTextSystem,
     PromptButton, SharedString, SystemNotification, SystemNotificationResponse, Task, TestDisplay,
-    TestWindow, ThermalState, WindowAppearance, WindowButtonLayout, WindowParams,
+    TestWindow, ThermalState, WindowAppearance, WindowParams,
 };
 #[cfg(any(test, feature = "test-support"))]
 use crate::{DisplayId, NoopTextSystem, PathPromptOptions};
@@ -33,8 +33,6 @@ pub(crate) struct TestPlatform {
     displays_changed_callback: RefCell<Option<Box<dyn FnMut()>>>,
     active_cursor: Mutex<CursorStyle>,
     current_clipboard_item: Mutex<Option<ClipboardItem>>,
-    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
-    current_primary_item: Mutex<Option<ClipboardItem>>,
     #[cfg(target_os = "macos")]
     current_find_pasteboard_item: Mutex<Option<ClipboardItem>>,
     #[cfg(any(test, feature = "test-support"))]
@@ -54,7 +52,6 @@ pub(crate) struct TestPlatform {
     menus: RefCell<Vec<OwnedMenu>>,
     pub(crate) app_lifecycle_callback: RefCell<Option<Box<dyn FnMut(AppLifecyclePhase)>>>,
     pub(crate) memory_warning_callback: RefCell<Option<Box<dyn FnMut()>>>,
-    button_layout: Cell<Option<WindowButtonLayout>>,
     #[cfg(any(test, feature = "test-support"))]
     windows: RefCell<Vec<Weak<Mutex<crate::TestWindowState>>>>,
 }
@@ -69,7 +66,6 @@ struct TestPrompt {
 
 #[derive(Default)]
 pub(crate) struct TestSystemNotifications {
-    pub(crate) app_identity: Option<(SharedString, SharedString)>,
     pub(crate) shown: Vec<SystemNotification>,
     pub(crate) delivered: Vec<SystemNotification>,
     pub(crate) dismissed: Vec<SharedString>,
@@ -173,11 +169,7 @@ impl TestPlatform {
             platform_info: Cell::new(crate::PlatformInfo {
                 os: std::cfg_select! {
                     target_os = "macos" => { crate::OperatingSystem::Mac }
-                    target_os = "windows" => { crate::OperatingSystem::Windows }
-                    target_os = "linux" => { crate::OperatingSystem::Linux }
-                    target_os = "freebsd" => { crate::OperatingSystem::FreeBsd }
                     target_os = "ios" => { crate::OperatingSystem::Ios }
-                    target_os = "android" => { crate::OperatingSystem::Android }
                     target_family = "wasm" => {
                         // Browser tests must supply the host OS with set_platform_info.
                         crate::OperatingSystem::Unknown
@@ -186,15 +178,7 @@ impl TestPlatform {
                 },
                 target: std::cfg_select! {
                     target_family = "wasm" => { crate::PlatformTarget::Web }
-                    any(
-                        target_os = "macos",
-                        target_os = "windows",
-                        target_os = "linux",
-                        target_os = "freebsd",
-                        target_os = "ios",
-                        target_os = "android"
-                    ) => { crate::PlatformTarget::Native }
-                    _ => { compile_error!("unsupported test platform target") }
+                    _ => { crate::PlatformTarget::Native }
                 },
             }),
             foreground_executor,
@@ -206,8 +190,6 @@ impl TestPlatform {
             active_window: Default::default(),
             expect_restart: Default::default(),
             current_clipboard_item: Mutex::new(None),
-            #[cfg(any(target_os = "linux", target_os = "freebsd"))]
-            current_primary_item: Mutex::new(None),
             #[cfg(target_os = "macos")]
             current_find_pasteboard_item: Mutex::new(None),
             idle_sleep_prevention_count: Arc::new(AtomicUsize::new(0)),
@@ -222,7 +204,6 @@ impl TestPlatform {
             menus: Default::default(),
             app_lifecycle_callback: Default::default(),
             memory_warning_callback: Default::default(),
-            button_layout: Cell::new(None),
             #[cfg(any(test, feature = "test-support"))]
             windows: Default::default(),
         })
@@ -340,24 +321,6 @@ impl TestPlatform {
         oneshot::channel().1
     }
 
-    /// Replaces the window button layout and notifies every open window, as
-    /// the Linux platforms do when the desktop setting changes.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn simulate_button_layout(&self, layout: Option<WindowButtonLayout>) {
-        self.button_layout.set(layout);
-        let windows = {
-            let mut windows = self.windows.borrow_mut();
-            windows.retain(|window| window.strong_count() > 0);
-            windows
-                .iter()
-                .filter_map(|window| window.upgrade().map(TestWindow))
-                .collect::<Vec<_>>()
-        };
-        for window in windows {
-            window.notify_button_layout_changed();
-        }
-    }
-
     pub(crate) fn set_active_window(&self, window: Option<TestWindow>) {
         let executor = self.foreground_executor();
         let previous_window = self.active_window.borrow_mut().take();
@@ -398,11 +361,6 @@ impl TestPlatform {
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn set_idle_sleep_prevention_fails(&self, fails: bool) {
         self.idle_sleep_prevention_fails.set(fails);
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn app_identity(&self) -> Option<(SharedString, SharedString)> {
-        self.system_notifications.borrow().app_identity.clone()
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -581,10 +539,6 @@ impl Platform for TestPlatform {
         WindowAppearance::Light
     }
 
-    fn button_layout(&self) -> Option<WindowButtonLayout> {
-        self.button_layout.get()
-    }
-
     fn open_url(&self, url: &str) {
         *self.opened_url.borrow_mut() = Some(url.to_string())
     }
@@ -672,17 +626,8 @@ impl Platform for TestPlatform {
         *self.memory_warning_callback.borrow_mut() = Some(callback);
     }
 
-    fn set_app_identity(&self, identifier: &str, name: &str) {
-        self.system_notifications.borrow_mut().app_identity =
-            Some((identifier.to_string().into(), name.to_string().into()));
-    }
-
     fn show_system_notification(&self, notification: SystemNotification) {
         let mut system_notifications = self.system_notifications.borrow_mut();
-        if system_notifications.app_identity.is_none() {
-            return;
-        }
-
         let delivered = system_notifications
             .delivered
             .iter_mut()
@@ -753,64 +698,12 @@ impl Platform for TestPlatform {
         false
     }
 
-    fn read_selection_text(
-        &self,
-        selection: crate::ClipboardSelection,
-        max_bytes: usize,
-    ) -> Task<Result<Option<String>, crate::ClipboardReadError>> {
-        let item = match selection {
-            crate::ClipboardSelection::Clipboard => self.read_from_clipboard(),
-            crate::ClipboardSelection::Primary => {
-                #[cfg(any(target_os = "linux", target_os = "freebsd"))]
-                {
-                    self.read_from_primary()
-                }
-                #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
-                {
-                    None
-                }
-            }
-        };
-        Task::ready(item.map_or(Ok(None), |item| item.bounded_text(max_bytes)))
-    }
-
-    fn try_write_selection(
-        &self,
-        selection: crate::ClipboardSelection,
-        item: ClipboardItem,
-    ) -> Result<(), crate::ClipboardWriteError> {
-        match selection {
-            crate::ClipboardSelection::Clipboard => self.write_to_clipboard(item),
-            crate::ClipboardSelection::Primary => {
-                #[cfg(any(target_os = "linux", target_os = "freebsd"))]
-                {
-                    self.write_to_primary(item);
-                }
-                #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
-                {
-                    return Err(crate::ClipboardWriteError::Unavailable);
-                }
-            }
-        }
-        Ok(())
-    }
-
     fn read_from_clipboard(&self) -> Option<ClipboardItem> {
         self.current_clipboard_item.lock().clone()
     }
 
     fn write_to_clipboard(&self, item: ClipboardItem) {
         *self.current_clipboard_item.lock() = Some(item);
-    }
-
-    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
-    fn read_from_primary(&self) -> Option<ClipboardItem> {
-        self.current_primary_item.lock().clone()
-    }
-
-    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
-    fn write_to_primary(&self, item: ClipboardItem) {
-        *self.current_primary_item.lock() = Some(item);
     }
 
     #[cfg(target_os = "macos")]

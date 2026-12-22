@@ -84,8 +84,8 @@ fn compare(directory: &Path) -> Result<Report> {
 fn identical_render_sets_pass() -> Result<()> {
     let directory = directory("identical");
     for set in ["baseline", "current"] {
-        write_set(&directory.join(set), "linux", &[("a.png", image(10))]);
-        write_set(&directory.join(set), "windows", &[("a.png", image(30))]);
+        write_set(&directory.join(set), "ios", &[("a.png", image(10))]);
+        write_set(&directory.join(set), "web", &[("a.png", image(30))]);
     }
     let report = compare(&directory)?;
     assert!(report.findings.is_empty(), "{:?}", report.findings);
@@ -96,12 +96,8 @@ fn identical_render_sets_pass() -> Result<()> {
 #[test]
 fn a_changed_image_fails_and_saves_its_images() -> Result<()> {
     let directory = directory("changed");
-    write_set(
-        &directory.join("baseline"),
-        "linux",
-        &[("a.png", image(10))],
-    );
-    write_set(&directory.join("current"), "linux", &[("a.png", image(12))]);
+    write_set(&directory.join("baseline"), "ios", &[("a.png", image(10))]);
+    write_set(&directory.join("current"), "ios", &[("a.png", image(12))]);
     let report = compare(&directory)?;
     assert!(report.failed());
     let [
@@ -124,9 +120,9 @@ fn a_changed_image_fails_and_saves_its_images() -> Result<()> {
 #[test]
 fn a_missing_platform_fails() -> Result<()> {
     let directory = directory("missing_platform");
-    write_set(&directory.join("baseline"), "linux", &[("a.png", image(0))]);
+    write_set(&directory.join("baseline"), "ios", &[("a.png", image(0))]);
     write_set(&directory.join("baseline"), "macos", &[("a.png", image(0))]);
-    write_set(&directory.join("current"), "linux", &[("a.png", image(0))]);
+    write_set(&directory.join("current"), "ios", &[("a.png", image(0))]);
     let report = compare(&directory)?;
     assert!(report.failed());
     assert!(matches!(
@@ -139,16 +135,8 @@ fn a_missing_platform_fails() -> Result<()> {
 #[test]
 fn added_and_removed_images_only_inform() -> Result<()> {
     let directory = directory("added_removed");
-    write_set(
-        &directory.join("baseline"),
-        "linux",
-        &[("old.png", image(0))],
-    );
-    write_set(
-        &directory.join("current"),
-        "linux",
-        &[("new.png", image(0))],
-    );
+    write_set(&directory.join("baseline"), "ios", &[("old.png", image(0))]);
+    write_set(&directory.join("current"), "ios", &[("new.png", image(0))]);
     let report = compare(&directory)?;
     assert!(!report.failed(), "{:?}", report.findings);
     assert_eq!(report.findings.len(), 2);
@@ -158,7 +146,7 @@ fn added_and_removed_images_only_inform() -> Result<()> {
 #[test]
 fn without_a_baseline_every_platform_is_new() -> Result<()> {
     let directory = directory("no_baseline");
-    write_set(&directory.join("current"), "linux", &[("a.png", image(0))]);
+    write_set(&directory.join("current"), "ios", &[("a.png", image(0))]);
     write_set(&directory.join("current"), "macos", &[("a.png", image(5))]);
     let report = compare(&directory)?;
     assert!(!report.failed());
@@ -177,7 +165,7 @@ fn platforms_that_grow_apart_fail_and_ones_that_grow_together_inform() -> Result
     let directory = directory("cross_platform");
     write_set(
         &directory.join("baseline"),
-        "linux",
+        "ios",
         &[("apart.png", image(0)), ("together.png", image(0))],
     );
     write_set(
@@ -187,7 +175,7 @@ fn platforms_that_grow_apart_fail_and_ones_that_grow_together_inform() -> Result
     );
     write_set(
         &directory.join("current"),
-        "linux",
+        "ios",
         &[("apart.png", image(0)), ("together.png", image(0))],
     );
     write_set(
@@ -221,13 +209,13 @@ fn platforms_that_grow_apart_fail_and_ones_that_grow_together_inform() -> Result
 #[test]
 fn cross_platform_differences_within_the_margin_pass() -> Result<()> {
     let directory = directory("cross_platform_margin");
-    write_set(&directory.join("baseline"), "linux", &[("a.png", image(0))]);
+    write_set(&directory.join("baseline"), "ios", &[("a.png", image(0))]);
     write_set(
         &directory.join("baseline"),
         "macos",
         &[("a.png", image(100))],
     );
-    write_set(&directory.join("current"), "linux", &[("a.png", image(0))]);
+    write_set(&directory.join("current"), "ios", &[("a.png", image(0))]);
     write_set(
         &directory.join("current"),
         "macos",

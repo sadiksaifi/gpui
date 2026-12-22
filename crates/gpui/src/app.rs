@@ -60,8 +60,8 @@ use crate::{
     PromptButton, PromptHandle, PromptLevel, Render, RenderImage, RenderablePromptHandle,
     Reservation, SharedString, SubscriberSet, Subscription, SvgRenderer, SystemNotification,
     SystemNotificationResponse, Task, TextRenderingMode, TextSystem, ThermalState, Window,
-    WindowAppearance, WindowBackgroundSupport, WindowButtonLayout, WindowHandle, WindowId,
-    WindowInvalidator, WindowingRequest,
+    WindowAppearance, WindowBackgroundSupport, WindowHandle, WindowId, WindowInvalidator,
+    WindowingRequest,
     colors::{Colors, GlobalColors},
     hash, init_app_menus,
 };
@@ -300,10 +300,8 @@ impl Application {
 
     /// Sets the windowing mode the app starts in. See [`App::request_windowing`].
     ///
-    /// Defaults to windowed. On Linux, the default environment is the process's own, and the app
-    /// starts headless if that names no allowed display server. On macOS, headless means the app
-    /// starts without a Dock icon or menu bar ([`ActivationPolicy::Accessory`]). Has no effect on
-    /// other platforms.
+    /// Defaults to windowed. On macOS, headless means the app starts without a Dock icon or menu
+    /// bar ([`ActivationPolicy::Accessory`]). Has no effect on other platforms.
     pub fn with_windowing(self, request: WindowingRequest) -> Self {
         self.0.borrow().platform.set_initial_windowing(request);
         self
@@ -994,7 +992,6 @@ pub struct App {
     pub(crate) keystroke_observers: SingleSubscriberSet<KeystrokeObserver>,
     pub(crate) keystroke_interceptors: SingleSubscriberSet<KeystrokeObserver>,
     pub(crate) keyboard_layout_observers: SingleSubscriberSet<Handler>,
-    pub(crate) text_scale_factor_observers: SingleSubscriberSet<Handler>,
     missing_glyph_callback: Rc<MissingGlyphCallbackSlot>,
     pub(crate) thermal_state_observers: SingleSubscriberSet<Handler>,
     pub(crate) display_observers: SingleSubscriberSet<DisplayHandler>,
@@ -1152,7 +1149,6 @@ impl App {
                 keystroke_observers: SingleSubscriberSet::new(),
                 keystroke_interceptors: SingleSubscriberSet::new(),
                 keyboard_layout_observers: SingleSubscriberSet::new(),
-                text_scale_factor_observers: SingleSubscriberSet::new(),
                 missing_glyph_callback: Rc::default(),
                 thermal_state_observers: SingleSubscriberSet::new(),
                 display_observers: SingleSubscriberSet::new(),
@@ -1205,18 +1201,6 @@ impl App {
                     cx.keyboard_layout = cx.platform.keyboard_layout();
                     cx.keyboard_mapper = cx.platform.keyboard_mapper();
                     cx.keyboard_layout_observers
-                        .clone()
-                        .retain(move |callback| (callback)(cx));
-                }
-            }
-        }));
-
-        platform.on_text_scale_factor_change(Box::new({
-            let app = Rc::downgrade(&app);
-            move || {
-                if let Some(app) = app.upgrade() {
-                    let cx = &mut app.borrow_mut();
-                    cx.text_scale_factor_observers
                         .clone()
                         .retain(move |callback| (callback)(cx));
                 }
@@ -1442,17 +1426,6 @@ impl App {
         }))
     }
 
-    /// Invokes a handler when the text scale factor changes
-    pub fn on_text_scale_factor_change<F>(&self, mut callback: F) -> Subscription
-    where
-        F: 'static + FnMut(&mut App),
-    {
-        self.text_scale_factor_observers.insert(Box::new(move |cx| {
-            callback(cx);
-            true
-        }))
-    }
-
     /// Gracefully quit the application via the platform's standard routine.
     pub fn quit(&self) {
         self.platform.quit();
@@ -1460,17 +1433,13 @@ impl App {
 
     /// Switches the platform between headless and windowed modes.
     ///
-    /// On Linux, headless means no display server: windows opened afterwards lay out and handle
-    /// input but draw nothing. Windowed, the platform connects to the display server the
-    /// environment names. On macOS, the modes set the [`ActivationPolicy`]: headless is
-    /// `Accessory` (no Dock icon or menu bar) and windowed is `Regular`. Switching to windowed
-    /// doesn't activate the app: call [`App::activate`] for that.
+    /// On macOS, the modes set the [`ActivationPolicy`]: headless is `Accessory` (no Dock icon or
+    /// menu bar) and windowed is `Regular`. Switching to windowed doesn't activate the app: call
+    /// [`App::activate`] for that.
     ///
     /// The returned task resolves once the switch has been applied. It fails if the platform is
-    /// already in the requested mode (switching to another display server means going headless
-    /// first), if the platform doesn't allow the mode or can't switch at all, if any window is
-    /// open (a window belongs to the display server that opened it), or if the display server
-    /// can't be reached.
+    /// already in the requested mode, if the platform can't switch at all, or if any window is
+    /// open.
     pub fn request_windowing(&self, request: WindowingRequest) -> Task<anyhow::Result<()>> {
         if !self.windows.is_empty() {
             return Task::ready(Err(anyhow::anyhow!(
@@ -1480,15 +1449,10 @@ impl App {
         self.platform.request_windowing(request)
     }
 
-    /// The environment of the display server the platform is connected to, or `None` while
-    /// headless. Its activation token is always unset, since the connection has used it.
+    /// The graphical session the platform is connected to, or `None` while headless.
     ///
-    /// Programs an app launches inherit this process's environment, which may name another
-    /// graphical session, or none if the app started headless. Pass them this one with
-    /// [`GraphicalEnvironment::apply_to`](crate::GraphicalEnvironment::apply_to).
-    ///
-    /// On macOS, the environment carries nothing, and this is `None` while the activation
-    /// policy is `Accessory`. Always `None` on platforms that can't switch windowing modes.
+    /// On macOS, this is `None` while the activation policy is `Accessory`. Always `None` on
+    /// platforms that can't switch windowing modes.
     pub fn graphical_environment(&self) -> Option<crate::GraphicalEnvironment> {
         self.platform.graphical_environment()
     }
@@ -1809,8 +1773,7 @@ impl App {
                     window.defer(cx, |window: &mut Window, cx| window.appearance_changed(cx));
 
                     // allow a window to draw at least once before returning
-                    // this didn't cause any issues on non windows platforms as it seems we always won the race to on_request_frame
-                    // on windows we quite frequently lose the race and return a window that has never rendered, which leads to a crash
+                    // losing the race to on_request_frame would return a window that has never rendered, which leads to a crash
                     // where DispatchTree::root_node_id asserts on empty nodes
                     let clear = window.draw(cx);
                     clear.clear(cx);
@@ -1854,7 +1817,6 @@ impl App {
 
     /// Returns the platform's primary display, if available.
     ///
-    /// On Wayland, this always returns `None`, even when displays are connected.
     /// Use [`Window::display`] to query an existing window's display or
     /// [`Self::displays`] to enumerate the active displays.
     pub fn primary_display(&self) -> Option<Rc<dyn PlatformDisplay>> {
@@ -1901,7 +1863,6 @@ impl App {
             })
             .collect::<Vec<_>>();
         serde_json::json!({
-            "compositor": self.platform.compositor_name(),
             "thermal_state": format!("{:?}", self.platform.thermal_state()),
             "power_mode": {
                 "cached": format!("{:?}", self.power_mode),
@@ -2069,46 +2030,13 @@ impl App {
         self.platform.set_window_appearance(appearance);
     }
 
-    /// Returns the window button layout configuration when supported.
-    pub fn button_layout(&self) -> Option<WindowButtonLayout> {
-        self.platform.button_layout()
-    }
-
-    /// Returns the factor by which text should be scaled, on top of the window's scale factor.
-    pub fn text_scale_factor(&self) -> f32 {
-        self.platform.text_scale_factor()
-    }
-
-    /// Returns which see-through window backgrounds the platform can show in this session, such
-    /// as whether a compositor is running to make
+    /// Returns which see-through window backgrounds the platform can show, such as whether
     /// [`WindowBackgroundAppearance::Transparent`](crate::WindowBackgroundAppearance::Transparent)
-    /// show the content behind a window.
+    /// shows the content behind a window.
     ///
-    /// macOS supports both. On Wayland, transparency is always supported and blur needs the
-    /// compositor's background effect or KDE blur protocol. On X11, transparency needs a
-    /// compositing manager at startup and blur needs KWin's blur effect. Headless Linux supports
-    /// neither.
+    /// macOS supports both.
     pub fn window_background_support(&self) -> WindowBackgroundSupport {
         self.platform.window_background_support()
-    }
-
-    /// Reads bounded exact UTF-8 text only from the requested native selection, resolving once
-    /// the selection owner answers or the native read deadline passes.
-    pub fn read_selection_text(
-        &self,
-        selection: crate::ClipboardSelection,
-        max_bytes: usize,
-    ) -> Task<Result<Option<String>, ClipboardReadError>> {
-        self.platform.read_selection_text(selection, max_bytes)
-    }
-
-    /// Claims a native selection or returns a content-free availability failure.
-    pub fn try_write_selection(
-        &self,
-        selection: crate::ClipboardSelection,
-        item: ClipboardItem,
-    ) -> Result<(), crate::ClipboardWriteError> {
-        self.platform.try_write_selection(selection, item)
     }
 
     /// Reads data from the platform clipboard.
@@ -2148,34 +2076,6 @@ impl App {
     /// Writes data to the platform clipboard.
     pub fn write_to_clipboard(&self, item: ClipboardItem) {
         self.platform.write_to_clipboard(item)
-    }
-
-    /// Reads data from the primary selection buffer.
-    /// Only available on Linux.
-    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
-    pub fn read_from_primary(&self) -> Option<ClipboardItem> {
-        self.platform.read_from_primary()
-    }
-
-    /// Reads data from the primary selection buffer, resolving once the
-    /// contents are available.
-    ///
-    /// Prefer this over [`App::read_from_primary`] in code that can await:
-    /// it does not block the calling thread while another program transfers
-    /// the selection.
-    /// Only available on Linux.
-    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
-    pub fn read_from_primary_async(
-        &self,
-    ) -> Task<Result<Option<ClipboardItem>, ClipboardReadError>> {
-        self.platform.read_from_primary_async()
-    }
-
-    /// Writes data to the primary selection buffer.
-    /// Only available on Linux.
-    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
-    pub fn write_to_primary(&self, item: ClipboardItem) {
-        self.platform.write_to_primary(item)
     }
 
     /// Reads data from macOS's "Find" pasteboard.
@@ -2251,16 +2151,6 @@ impl App {
         self.platform.register_url_scheme(scheme)
     }
 
-    /// Sets the application's process-wide identity and user-visible name.
-    ///
-    /// The identifier is used for platform identity mechanisms such as the
-    /// Windows AppUserModelID. The name is used wherever the operating system
-    /// presents the application to the user. Call this once, early in startup,
-    /// before opening windows or posting notifications.
-    pub fn set_app_identity(&self, identifier: &str, name: &str) {
-        self.platform.set_app_identity(identifier, name);
-    }
-
     /// Posts a notification to the operating system's notification center.
     ///
     /// Posting a notification whose [`SystemNotification::tag`] matches an
@@ -2305,13 +2195,6 @@ impl App {
         self.platform.app_path()
     }
 
-    /// On Linux, returns the name of the compositor in use.
-    ///
-    /// Returns an empty string on other platforms.
-    pub fn compositor_name(&self) -> &'static str {
-        self.platform.compositor_name()
-    }
-
     /// Returns the host OS and application target reported by the backend.
     pub fn platform_info(&self) -> crate::PlatformInfo {
         self.platform.platform_info()
@@ -2326,7 +2209,6 @@ impl App {
     ///
     /// When one or more paths are selected, they'll be relayed asynchronously via the returned oneshot channel.
     /// If cancelled, a `None` will be relayed instead.
-    /// May return an error on Linux if the file picker couldn't be opened.
     pub fn prompt_for_paths(
         &self,
         options: PathPromptOptions,
@@ -2339,7 +2221,6 @@ impl App {
     /// The provided directory will be used to set the initial location.
     /// When a path is selected, it is relayed asynchronously via the returned oneshot channel.
     /// If cancelled, a `None` will be relayed instead.
-    /// May return an error on Linux if the file picker couldn't be opened.
     pub fn prompt_for_new_path(
         &self,
         directory: &Path,
@@ -3224,27 +3105,12 @@ impl App {
         self.platform.set_dock_menu(menus, &self.keymap.borrow())
     }
 
-    /// Performs the action associated with the given dock menu item, only used on Windows for now.
-    pub fn perform_dock_menu_action(&self, action: usize) {
-        self.platform.perform_dock_menu_action(action);
-    }
-
     /// Adds given path to the bottom of the list of recent paths for the application.
     /// The list is usually shown on the application icon's context menu in the dock,
     /// and allows to open the recent files via that context menu.
     /// If the path is already in the list, it will be moved to the bottom of the list.
     pub fn add_recent_document(&self, path: &Path) {
         self.platform.add_recent_document(path);
-    }
-
-    /// Updates the jump list with the updated list of recent paths for the application, only used on Windows for now.
-    /// Note that this also sets the dock menu on Windows.
-    pub fn update_jump_list(
-        &self,
-        menus: Vec<MenuItem>,
-        entries: Vec<SmallVec<[PathBuf; 2]>>,
-    ) -> Task<Vec<SmallVec<[PathBuf; 2]>>> {
-        self.platform.update_jump_list(menus, entries)
     }
 
     /// Dispatch an action to the currently active window or global action handler
@@ -3927,7 +3793,7 @@ pub struct KeystrokeEvent {
 
     /// Whether this keystroke should prefer character input or key bindings.
     /// This is [`InputPreference::CharacterInput`] when the platform prefers text for the key
-    /// (e.g. AltGr on Windows) and the focused input accepts text. Interceptors still receive
+    /// (e.g. AltGr) and the focused input accepts text. Interceptors still receive
     /// these keystrokes and can consume them.
     ///
     /// If the keystroke is part of a multi-stroke binding, it still waits as pending input

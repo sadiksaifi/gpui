@@ -14,22 +14,6 @@ const platforms = [
     screenshotHeight: 682,
   },
   {
-    id: "windows",
-    name: "Windows",
-    backend: "DirectX 11",
-    app: "OpenLogi",
-    // https://github.com/AprilNEA/OpenLogi/pull/93
-    screenshotHeight: 780,
-  },
-  {
-    id: "linux",
-    name: "Linux",
-    backend: "wgpu on X11 or Wayland",
-    app: "GitComet",
-    // https://gitcomet.dev/features/
-    screenshotHeight: 619,
-  },
-  {
     id: "web",
     name: "Web",
     backend: "wgpu in WebAssembly",

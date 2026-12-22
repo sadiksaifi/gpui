@@ -33,7 +33,7 @@ Walk through this list before you start building. Not everything will apply:
 - **Public API compatibility.** Does this change existing behavior or require downstream code changes?
 - **Actions, input, and focus.** How does it interact with event dispatch, keybindings, text input, and focus management?
 - **Accessibility.** Is it keyboard-navigable? Are focus states and accessibility information correct?
-- **Platform differences.** Does behavior differ on macOS, Linux, or Windows? On Wayland vs. X11?
+- **Platform differences.** Does behavior differ on macOS, iOS, or the web?
 - **Rendering & performance.** What are the costs for layout, painting, allocations, and frame times?
 - **Lifecycle.** What happens when views or windows are dropped, or asynchronous work completes after they're gone?
 - **Security.** Does it introduce new unsafe code or interactions with platform APIs or untrusted data?

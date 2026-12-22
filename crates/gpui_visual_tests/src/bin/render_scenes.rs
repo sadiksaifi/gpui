@@ -157,8 +157,6 @@ fn describe(scene: &SceneSpec) -> SceneEntry {
 fn platform() -> Platform {
     let (renderer, text_system) = cfg_select! {
         target_os = "macos" => ("Metal", "Core Text"),
-        target_os = "windows" => ("Direct3D 11", "DirectWrite"),
-        target_os = "linux" => ("wgpu", "cosmic-text"),
         _ => ("none", "none"),
     };
     Platform {

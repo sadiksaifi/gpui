@@ -16,13 +16,6 @@ use std::{
 
 const EMOJI_FONT_FAMILIES: &[&str] = cfg_select! {
     target_os = "macos" => &["Apple Color Emoji", ".AppleColorEmojiUI"],
-    target_os = "windows" => &["Segoe UI Emoji", "Segoe UI Symbol"],
-    any(target_os = "linux", target_os = "freebsd") => &[
-        "Noto Color Emoji",
-        "Emoji One",
-        "Twitter Color Emoji",
-        "JoyPixels",
-    ],
     _ => &[],
 };
 
@@ -499,9 +492,8 @@ fn load_bundled_fonts(asset_source: &dyn AssetSource, db: &mut usvg::fontdb::Dat
     }
 }
 
-// fontdb defaults generic families to Microsoft fonts ("Arial", "Times New Roman")
-// which aren't installed on most Linux systems. fontconfig normally overrides these,
-// but when it fails the defaults remain and all generic family queries return None.
+// fontdb defaults generic families to Microsoft fonts ("Arial", "Times New Roman").
+// Where those aren't installed, all generic family queries return None.
 fn fix_generic_font_families(db: &mut usvg::fontdb::Database) {
     use usvg::fontdb::{Family, Query};
 
