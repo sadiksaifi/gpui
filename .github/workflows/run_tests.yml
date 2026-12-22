@@ -112,7 +112,8 @@ jobs:
       - run: cargo update --locked --workspace
       - run: ./script/check-licenses
       - run: cargo deny --locked check licenses --config script/licenses/deny.toml
-      - if: github.event_name == 'pull_request'
+      # Needs the repository's dependency graph, which forks have off by default.
+      - if: github.event_name == 'pull_request' && github.repository == 'zed-industries/gpui'
         uses: actions/dependency-review-action@67d4f4bd7a9b17a0db54d2a7519187c65e339de8
         with: { license-check: false }
 
