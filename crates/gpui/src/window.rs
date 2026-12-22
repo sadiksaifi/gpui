@@ -7796,7 +7796,7 @@ impl Window {
 
     fn replay_pending_input(&mut self, replays: SmallVec<[Replay; 1]>, cx: &mut App) {
         // Replayed keystrokes were typed before the event being dispatched now, so that event's
-        // platform facts do not describe them.
+        // key-equivalent offer does not apply to them.
         self.with_key_dispatch_context(false, |window| window.dispatch_replayed_input(replays, cx))
     }
 

@@ -273,7 +273,6 @@ pub(crate) struct IosWindowState {
     moved_callback: CallbackSlot<Box<dyn FnMut()>>,
     /// Callback for should close
     should_close_callback: CallbackSlot<Box<dyn FnMut() -> bool>>,
-    /// Callback for hit test
     /// Callback for close
     close_callback: CallbackSlot<Box<dyn FnOnce()>>,
     /// Callback for appearance changes
