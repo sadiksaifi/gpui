@@ -1473,6 +1473,7 @@ fn font_face_info(db: &cosmic_text::fontdb::Database, id: cosmic_text::fontdb::I
 mod tests {
     use super::*;
 
+    use gpui::{FontWeight, font, px};
     use std::{
         sync::mpsc,
         thread,
@@ -1521,6 +1522,16 @@ mod tests {
     const IBM_PLEX: &[u8] =
         include_bytes!("../../../assets/fonts/ibm-plex-sans/IBMPlexSans-Regular.ttf");
     const LILEX: &[u8] = include_bytes!("../../../assets/fonts/lilex/Lilex-Regular.ttf");
+    /// A weight axis with named instances at 400 and 700.
+    const VARIABLE_FONT: &[u8] = include_bytes!("../../gpui/test_fonts/GpuiTestVariable.ttf");
+    /// A weight axis from 100 to 900 and no named instances; covers "m" and "l".
+    const WEIGHT_AXIS_FONT: &[u8] = include_bytes!("../../gpui/test_fonts/GpuiTestWeightAxis.ttf");
+    /// Covers "A" and "m".
+    const COLOR_FONT: &[u8] = include_bytes!("../../gpui/test_fonts/GpuiTestColor.ttf");
+    /// Both faces cover "m" and "y", with a different glyph ID for "y".
+    const FALLBACK_REGULAR: &[u8] =
+        include_bytes!("../../gpui/test_fonts/GpuiTestFallback-Regular.ttf");
+    const FALLBACK_BOLD: &[u8] = include_bytes!("../../gpui/test_fonts/GpuiTestFallback-Bold.ttf");
 
     /// Every code point of `Bidi_Class=B`, each of which starts a new bidi
     /// paragraph and so can split one line into mixed-direction paragraphs.
@@ -1905,5 +1916,166 @@ mod tests {
         let covers = |_: FontId, _: char| true;
         let spans = compute_run_spans("anything", 3, 0, primary, &fb, &covers);
         assert!(spans.is_empty());
+    }
+
+    /// A variable font is drawn at a weight between its named instances.
+    #[test]
+    fn variable_font_draws_weights_between_its_named_instances() -> Result<()> {
+        let text_system = CosmicTextSystem::new_without_system_fonts("IBM Plex Sans");
+        text_system.add_fonts(vec![Cow::Borrowed(VARIABLE_FONT)])?;
+
+        let widths = [FontWeight::NORMAL, FontWeight(550.), FontWeight::BOLD]
+            .into_iter()
+            .map(|weight| {
+                let font_id = text_system.font_id(&Font {
+                    weight,
+                    ..font("GpuiTestVariable")
+                })?;
+                ink_width(&text_system, font_id, 'l')
+            })
+            .collect::<Result<Vec<_>>>()?;
+        assert!(
+            widths.is_sorted_by(|a, b| a < b),
+            "stems at 400, 550 and 700 should widen, got {widths:?}"
+        );
+        Ok(())
+    }
+
+    /// A variable font without named instances is drawn at the requested weight.
+    #[test]
+    fn variable_font_without_named_instances_draws_the_requested_weight() -> Result<()> {
+        let text_system = CosmicTextSystem::new_without_system_fonts("IBM Plex Sans");
+        text_system.add_fonts(vec![Cow::Borrowed(WEIGHT_AXIS_FONT)])?;
+
+        let widths = [FontWeight::THIN, FontWeight::NORMAL, FontWeight::BLACK]
+            .into_iter()
+            .map(|weight| {
+                let font_id = text_system.font_id(&Font {
+                    weight,
+                    ..font("GpuiTestWeightAxis")
+                })?;
+                ink_width(&text_system, font_id, 'l')
+            })
+            .collect::<Result<Vec<_>>>()?;
+        assert!(
+            widths.is_sorted_by(|a, b| a < b),
+            "stems at 100, 400 and 900 should widen, got {widths:?}"
+        );
+        Ok(())
+    }
+
+    /// A font that lacks the requested weight falls back to the face of that weight.
+    #[test]
+    fn fallback_fonts_follow_a_weight_the_font_lacks() -> Result<()> {
+        let text_system = CosmicTextSystem::new_without_system_fonts("IBM Plex Sans");
+        text_system.add_fonts(vec![
+            Cow::Borrowed(COLOR_FONT),
+            Cow::Borrowed(FALLBACK_REGULAR),
+            Cow::Borrowed(FALLBACK_BOLD),
+        ])?;
+
+        // The two faces have a different glyph for "y".
+        for weight in [FontWeight::NORMAL, FontWeight::BOLD] {
+            let font_id = text_system.font_id(&Font {
+                weight,
+                fallbacks: Some(FontFallbacks::from_fonts(vec!["GpuiTestFallback".into()])),
+                ..font("GpuiTestColor")
+            })?;
+            let fallback_id = text_system.font_id(&Font {
+                weight,
+                ..font("GpuiTestFallback")
+            })?;
+
+            let (_, glyph_id) = fallback_glyph(&text_system, "Ay", font_id)?;
+            assert_eq!(
+                Some(glyph_id),
+                text_system.glyph_for_char(fallback_id, 'y'),
+                "a font with only a regular face falls back to the face of the requested weight {weight:?}"
+            );
+        }
+        Ok(())
+    }
+
+    /// A variable fallback font is drawn at the requested weight when the font lacks it.
+    #[test]
+    fn variable_fallback_fonts_draw_a_weight_the_font_lacks() -> Result<()> {
+        let text_system = CosmicTextSystem::new_without_system_fonts("IBM Plex Sans");
+        text_system.add_fonts(vec![
+            Cow::Borrowed(COLOR_FONT),
+            Cow::Borrowed(WEIGHT_AXIS_FONT),
+        ])?;
+
+        let widths = [FontWeight::THIN, FontWeight::NORMAL, FontWeight::BLACK]
+            .into_iter()
+            .map(|weight| {
+                let font_id = text_system.font_id(&Font {
+                    weight,
+                    fallbacks: Some(FontFallbacks::from_fonts(vec!["GpuiTestWeightAxis".into()])),
+                    ..font("GpuiTestColor")
+                })?;
+                // Only the fallback font covers "l".
+                let (fallback_id, glyph_id) = fallback_glyph(&text_system, "Al", font_id)?;
+                assert_eq!(
+                    Some(glyph_id),
+                    text_system.glyph_for_char(fallback_id, 'l'),
+                    "'l' falls back to GpuiTestWeightAxis at {weight:?}"
+                );
+                glyph_ink_width(&text_system, fallback_id, glyph_id)
+            })
+            .collect::<Result<Vec<_>>>()?;
+        assert!(
+            widths.is_sorted_by(|a, b| a < b),
+            "fallback stems at 100, 400 and 900 should widen, got {widths:?}"
+        );
+        Ok(())
+    }
+
+    /// The font and glyph that the second character of `text` is drawn with, where `font_id` covers
+    /// only the first.
+    fn fallback_glyph(
+        text_system: &CosmicTextSystem,
+        text: &str,
+        font_id: FontId,
+    ) -> Result<(FontId, GlyphId)> {
+        let runs = [FontRun {
+            font_id,
+            len: text.len(),
+        }];
+        let layout = text_system.layout_line(text, px(16.), &runs);
+        layout
+            .runs
+            .iter()
+            .find_map(|run| {
+                let glyph = run.glyphs.iter().find(|glyph| glyph.index == 1)?;
+                Some((run.font_id, glyph.id))
+            })
+            .context("no glyph for the second character")
+    }
+
+    /// The width of the ink `character` draws at 64px.
+    fn ink_width(text_system: &CosmicTextSystem, font_id: FontId, character: char) -> Result<i32> {
+        let glyph_id = text_system
+            .glyph_for_char(font_id, character)
+            .with_context(|| format!("no glyph for {character:?}"))?;
+        glyph_ink_width(text_system, font_id, glyph_id)
+    }
+
+    /// The width of the ink `glyph_id` draws at 64px.
+    fn glyph_ink_width(
+        text_system: &CosmicTextSystem,
+        font_id: FontId,
+        glyph_id: GlyphId,
+    ) -> Result<i32> {
+        let bounds = text_system.glyph_raster_bounds(&RenderGlyphParams {
+            font_id,
+            glyph_id,
+            font_size: px(64.),
+            subpixel_variant: Default::default(),
+            scale_factor: 1.,
+            is_emoji: false,
+            subpixel_rendering: false,
+            dilation: 0,
+        })?;
+        Ok(bounds.size.width.0)
     }
 }

@@ -1,9 +1,11 @@
 //! Rendering behavior that every platform's renderer must share.
 //!
-//! These tests draw scenes with [`gpui_platform::current_headless_renderer`]: Metal on macOS,
+//! These tests draw scenes with the `headless_renderer` of the module that includes this file,
 //! and read back the pixels.
 
 use std::borrow::Cow;
+
+use super::headless_renderer;
 
 use anyhow::{Context as _, Result};
 use gpui::{
@@ -22,10 +24,6 @@ const GREEN: [u8; 4] = [0, 255, 0, 255];
 const BLUE: [u8; 4] = [0, 0, 255, 255];
 const WHITE: [u8; 4] = [255, 255, 255, 255];
 const BLACK: [u8; 4] = [0, 0, 0, 255];
-
-fn headless_renderer() -> Result<Box<dyn PlatformHeadlessRenderer>> {
-    gpui_platform::current_headless_renderer()?.context("this platform has no headless renderer")
-}
 
 /// Draws a horizontal gradient from `from` to `to` and returns the pixel halfway along it.
 fn gradient_midpoint(

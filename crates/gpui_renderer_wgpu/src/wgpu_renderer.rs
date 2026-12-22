@@ -2119,27 +2119,6 @@ impl WgpuHeadlessRenderer {
         Ok(())
     }
 
-    fn render_scene_to_image(
-        &mut self,
-        scene: &Scene,
-        size: Size<DevicePixels>,
-    ) -> anyhow::Result<image::RgbaImage> {
-        self.render_scene(scene, size)?;
-        self.read_image()
-    }
-
-    fn render_scene(&mut self, scene: &Scene, size: Size<DevicePixels>) -> anyhow::Result<()> {
-        self.check_gpu_errors()?;
-        self.ensure_render_target(size)?;
-        let render_target = self
-            .render_target
-            .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("Headless render target was not created"))?;
-        let (texture, view) = (render_target.texture.clone(), render_target.view.clone());
-        self.core
-            .render_frame(scene, &texture, &view, size, wgpu::Color::BLACK)
-    }
-
     /// Copies the current render target back to the CPU. Dimensions come from the
     /// target texture itself, so the copy can never disagree with what was rendered.
     fn read_image(&mut self) -> anyhow::Result<image::RgbaImage> {
@@ -2253,6 +2232,36 @@ impl WgpuHeadlessRenderer {
     }
 }
 
+#[cfg(all(test, not(target_family = "wasm")))]
+impl gpui::PlatformHeadlessRenderer for WgpuHeadlessRenderer {
+    fn render_scene_to_image(
+        &mut self,
+        scene: &Scene,
+        size: Size<DevicePixels>,
+    ) -> anyhow::Result<image::RgbaImage> {
+        self.render_scene(scene, size)?;
+        self.read_image()
+    }
+
+    fn render_scene(&mut self, scene: &Scene, size: Size<DevicePixels>) -> anyhow::Result<()> {
+        self.check_gpu_errors()?;
+        self.ensure_render_target(size)?;
+        let render_target = self
+            .render_target
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("Headless render target was not created"))?;
+        let (texture, view) = (render_target.texture.clone(), render_target.view.clone());
+        self.core
+            .render_frame(scene, &texture, &view, size, wgpu::Color::BLACK)
+    }
+
+    fn sprite_atlas(&self) -> Arc<dyn gpui::PlatformAtlas> {
+        self.core.atlas.clone()
+    }
+}
+
+/// The quads drawn in `segment` of a frame, where backdrop filters separate segments.
+/// Quads are sorted by draw order, and each filter has a draw order of its own.
 fn segment_quads(scene: &Scene, segment: usize) -> Range<usize> {
     let end = |segment: usize| match scene.backdrop_filters.get(segment) {
         Some(filter) => scene
@@ -2313,7 +2322,7 @@ mod tests {
         Underline, linear_color_stop, linear_gradient,
     };
     #[cfg(not(target_family = "wasm"))]
-    use gpui::{DevicePixels, Scene};
+    use gpui::{DevicePixels, PlatformHeadlessRenderer as _, Scene};
 
     #[cfg(not(target_family = "wasm"))]
     fn device_size(width: i32, height: i32) -> Size<DevicePixels> {
@@ -2656,3 +2665,13 @@ mod tests {
         );
     }
 }
+
+#[cfg(all(test, not(target_family = "wasm")))]
+fn headless_renderer() -> Result<Box<dyn gpui::PlatformHeadlessRenderer>> {
+    Ok(Box::new(WgpuHeadlessRenderer::new()?))
+}
+
+/// The rendering behavior every platform's renderer shares, checked against this one.
+#[cfg(all(test, not(target_family = "wasm")))]
+#[path = "../../gpui_platform/tests/renderer/shared.rs"]
+mod shared_tests;
