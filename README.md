@@ -8,7 +8,7 @@
 
 ## What is GPUI?
 
-GPUI is a GPU-accelerated UI framework for Rust from the creators of [Zed](https://zed.dev) and [Delta](https://delta.dev). It runs natively on macOS, Windows, Linux, and in the browser via WebAssembly (with experimental iOS support), and is free and open source under Apache-2.0.
+GPUI is a GPU-accelerated UI framework for Rust from the creators of [Zed](https://zed.dev) and [Delta](https://delta.dev). It runs natively on macOS and in the browser via WebAssembly (with experimental iOS support), and is free and open source under Apache-2.0.
 
 ## Pre-1.0 Status
 
@@ -18,7 +18,7 @@ GPUI is pre-1.0 and evolves actively alongside Zed and Delta, so releases can in
 
 ## Design Goals
 
-* **Fast:** Draws directly on each platform's graphics API (`Metal`, `DirectX 11`, `wgpu`, WebAssembly) at 120fps.
+* **Fast:** Draws directly on each platform's graphics API (`Metal` on Apple platforms, `wgpu` on the web) at 120fps.
 * **Familiar layout & styling:** Flexbox layout alongside spacing, colors, borders, and hover states written as Rust method calls that read like Tailwind classes.
 * **Declarative views, explicit state:** Views build element trees from state like React, without a Virtual DOM or hooks: update a plain Rust struct, call `cx.notify()`, and GPUI draws the next frame.
 * **Proven in production:** Powers [Zed](https://zed.dev) and [Delta](https://delta.dev) every millisecond across desktop and the web.
@@ -36,20 +36,6 @@ Some of GPUI's transitive dependencies have bugs that are fixed in forks but not
 
 ```toml
 [patch.crates-io]
-# Linux: limits idle callbacks to about 10 ms per event-loop dispatch, so a flood
-# of them can't starve input and display events. Not in any calloop release.
-calloop = { git = "https://github.com/zed-industries/calloop", rev = "3759371fee14c40066d64777e2a36b6ffcc22590" }
-
-# Linux and other EGL users: returns an error instead of panicking when an EGL call
-# fails but eglGetError reports EGL_SUCCESS, which some drivers do. Not upstream.
-khronos-egl = { git = "https://github.com/zed-industries/khronos-egl", rev = "42214b36347b108fd9630ca6254b96dde59e04fe" }
-
-# Windows with the `screen-capture` feature, GPUI 0.3.0 and earlier only: fixes
-# monitor names in the screen capture source list. Upstream fixed this in
-# windows-capture 2.x (NiiightmareXD/windows-capture#148), but scap still depends
-# on 1.x. Later GPUI versions don't include screen capture.
-windows-capture = { git = "https://github.com/zed-industries/windows-capture.git", rev = "f0d6c1b6691db75461b732f6d5ff56eed002eeb9" }
-
 # Web with the `multithreaded` feature, GPUI 0.3.0 and earlier only: silences
 # wasm-bindgen's "using deprecated parameters for the initialization function"
 # warning that each worker thread logs at startup. Threads work the same without

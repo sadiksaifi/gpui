@@ -7,11 +7,8 @@ members = [
     "crates/gpui_platform",
     "crates/gpui_platform_apple",
     "crates/gpui_platform_ios",
-    "crates/gpui_platform_linux",
     "crates/gpui_platform_macos",
     "crates/gpui_platform_web",
-    "crates/gpui_platform_windows",
-    "crates/gpui_renderer_d3d11",
     "crates/gpui_renderer_wgpu",
     "crates/gpui_scheduler",
     "crates/gpui_shared_string",
@@ -37,11 +34,8 @@ gpui_macros = { path = "crates/gpui_macros", package = "gpui-macros", version = 
 gpui_platform = { path = "crates/gpui_platform", version = "=0.3.0", default-features = false }
 gpui_platform_apple = { path = "crates/gpui_platform_apple", version = "=0.3.0" }
 gpui_platform_ios = { path = "crates/gpui_platform_ios", version = "=0.3.0" }
-gpui_platform_linux = { path = "crates/gpui_platform_linux", version = "=0.3.0", default-features = false }
 gpui_platform_macos = { path = "crates/gpui_platform_macos", version = "=0.3.0", default-features = false }
 gpui_platform_web = { path = "crates/gpui_platform_web", version = "=0.3.0", default-features = false }
-gpui_platform_windows = { path = "crates/gpui_platform_windows", version = "=0.3.0" }
-gpui_renderer_d3d11 = { path = "crates/gpui_renderer_d3d11", version = "=0.3.0" }
 gpui_renderer_wgpu = { path = "crates/gpui_renderer_wgpu", version = "=0.3.0" }
 gpui_scheduler = { path = "crates/gpui_scheduler", version = "=0.3.0" }
 gpui_shared_string = { path = "crates/gpui_shared_string", version = "=0.3.0" }
@@ -55,13 +49,9 @@ wasm_thread = { git = "https://github.com/zed-industries/wasm_thread", rev = "0c
 
 accesskit = { version = "0.25.2", features = ["enumn"] }
 accesskit_macos = "0.27.3"
-accesskit_unix = "0.24"
-accesskit_windows = "0.35"
 anyhow = "1.0.86"
-ashpd = { version = "0.14", default-features = false, features = ["async-io", "inhibit", "open_uri", "file_chooser", "settings"] }
 async-channel = { version = "2.5", default-features = false }
 async-io = "2.6"
-async-process = "2.6"
 async-task = "4.8.0"
 async-tungstenite = "0.33"
 backtrace = "0.3"
@@ -79,10 +69,8 @@ criterion = { version = "0.8.2", features = ["html_reports"] }
 ctor = "1.0.12"
 derive_more = { version = "2.1", features = ["deref", "deref_mut", "from_str"] }
 dispatch2 = { version = "0.3", default-features = false, features = ["std"] }
-dunce = "1.0"
 env_logger = "0.11"
 etagere = "0.3"
-find-msvc-tools = "0.1.11"
 flume = { version = "0.12", default-features = false, features = ["async"] }
 foreign-types = "0.5"
 futures = "0.3.34"
@@ -102,7 +90,6 @@ js-sys = "0.3"
 libc = "0.2"
 log = { version = "0.4", default-features = false, features = ["std"] }
 mach2 = "0.8"
-notify-rust = "4"
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSAlert", "NSAppearance", "NSApplication", "NSButton", "NSCell", "NSColor", "NSControl", "NSCursor", "NSDocumentController", "NSDragging", "NSDraggingItem", "NSEvent", "NSGraphics", "NSImage", "NSMenu", "NSMenuItem", "NSOpenPanel", "NSPanel", "NSPasteboard", "NSResponder", "NSRunningApplication", "NSSavePanel", "NSScreen", "NSScroller", "NSTrackingArea", "NSView", "NSVisualEffectView", "NSWindow", "NSWorkspace", "block2", "objc2-core-foundation"] }
 objc2-core-foundation = { version = "=0.3.2", default-features = false }
@@ -115,10 +102,8 @@ objc2-security = { version = "0.3.2", default-features = false, features = ["std
 objc2-ui-kit = { version = "0.3.2", default-features = false, features = ["std", "block2", "objc2-quartz-core", "objc2-core-foundation", "NSText", "UIApplication", "UICommand", "UICornerConfiguration", "UICornerRadius", "UIEvent", "UIGeometry", "UIGestureRecognizer", "UIPanGestureRecognizer", "UIScreenEdgePanGestureRecognizer", "UIInterface", "UIOpenURLContext", "UIPasteboard", "UIResponder", "UIScene", "UISceneConfiguration", "UISceneDefinitions", "UISceneOptions", "UISceneSession", "UIScreen", "UITextInput", "UITextInputTraits", "UITouch", "UITraitCollection", "UIView", "UIViewController", "UIWindow", "UIWindowScene"] }
 objc2-uniform-type-identifiers = { version = "0.3", default-features = false, features = ["std", "UTCoreTypes", "UTType"] }
 objc2-user-notifications = { version = "0.3", default-features = false, features = ["std", "block2", "UNNotification", "UNNotificationAction", "UNNotificationCategory", "UNNotificationContent", "UNNotificationRequest", "UNNotificationResponse", "UNNotificationTrigger", "UNUserNotificationCenter"] }
-oo7 = { version = "0.7.3", default-features = false }
 parking_lot = "0.12.1"
 pathfinder_geometry = "0.5"
-perf-event = { package = "perf-event2", version = "0.7.4" }
 pollster = "1.0.3"
 postage = { version = "0.5", default-features = false }
 proc-macro2 = "1.0.93"
@@ -155,11 +140,6 @@ wasm-bindgen-futures = "0.4"
 web-sys = "0.3"
 web-time = "1.1.0"
 wgpu = { version = "31.0.1", default-features = false }
-which = "8"
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_IO", "Win32_System_LibraryLoader", "Win32_System_Ole", "Win32_System_Threading", "Win32_System_Variant", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_Shell_PropertiesSystem", "Win32_UI_WindowsAndMessaging"] }
-windows-core = "0.62"
-windows-registry = "0.6.0"
-xkbcommon = { version = "0.9", default-features = false }
 
 [workspace.lints.cargo]
 unused_dependencies = "allow"
@@ -213,9 +193,7 @@ debug = "full"
 [patch.crates-io]
 accesskit = { git = "https://github.com/sadiksaifi/accesskit", rev = "6cd2324ac683c5cb329e62378183daf2a8f7e1bc" }
 accesskit_consumer = { git = "https://github.com/sadiksaifi/accesskit", rev = "6cd2324ac683c5cb329e62378183daf2a8f7e1bc" }
-accesskit_atspi_common = { git = "https://github.com/sadiksaifi/accesskit", rev = "6cd2324ac683c5cb329e62378183daf2a8f7e1bc" }
 accesskit_macos = { git = "https://github.com/sadiksaifi/accesskit", rev = "6cd2324ac683c5cb329e62378183daf2a8f7e1bc" }
-accesskit_unix = { git = "https://github.com/sadiksaifi/accesskit", rev = "6cd2324ac683c5cb329e62378183daf2a8f7e1bc" }
 
 [profile.release]
 debug = "limited"

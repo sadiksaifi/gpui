@@ -2,11 +2,8 @@ name: Native checks
 
 on:
   workflow_call:
-    # The caller selects the hosts a change can affect.
     inputs:
-      linux: { type: boolean, required: true }
       macos: { type: boolean, required: true }
-      windows: { type: boolean, required: true }
       # Clippy for Intel macOS runs in the daily workflow, not on every change.
       macos_intel: { type: boolean, default: false }
       # Crate directories whose tests to run, with their dependents (see
@@ -31,9 +28,9 @@ env:
 
 jobs:
   tests:
-    if: inputs.linux
-    name: Tests (Linux)
-    runs-on: ubuntu-22.04
+    if: inputs.macos
+    name: Tests
+    runs-on: macos-15
     timeout-minutes: 60
     steps:
       - &checkout
@@ -49,17 +46,11 @@ jobs:
           r2-access-key-id: ${{ vars.ENABLE_R2_SCCACHE == 'true' && secrets.R2_ACCESS_KEY_ID || '' }}
           r2-secret-access-key: ${{ vars.ENABLE_R2_SCCACHE == 'true' && secrets.R2_SECRET_ACCESS_KEY || '' }}
           bucket: ${{ vars.ENABLE_R2_SCCACHE == 'true' && vars.SCCACHE_BUCKET || '' }}
-      - &linux_deps
-        name: Install Linux dependencies
-        uses: ./.github/actions/linux-deps
-      - &install_nextest
-        name: Install nextest
+      - name: Install nextest
         uses: taiki-e/install-action@a6b2e2dcd845ddd7f509ce4f3ed3d922b80cc5d9
         with:
           tool: nextest
-      - &test_packages
-        name: Select the crates to test
-        shell: bash
+      - name: Select the crates to test
         env:
           TEST_CRATES: ${{ inputs.test_crates }}
         run: |
@@ -67,23 +58,19 @@ jobs:
           packages=$(.github/scripts/test-packages.sh "${crates[@]}")
           echo "Testing $packages"
           echo "PACKAGES=$packages" >> "$GITHUB_ENV"
-      - &workspace_tests
-        name: Run tests
+      - name: Run tests
         # `test-support` doesn't compile in entity leak tracking, so without
         # this, leak assertions outside gpui's own unit tests check nothing.
         # `#[gpui::test]` installs a logger filtered by `RUST_LOG`, and nextest
         # prints a test's captured output only when it fails.
         #
-        # Like `cargo test`, nextest also builds every example, and sccache
-        # can't cache linking them. Only Linux builds them; Clippy's
-        # `--all-targets` still checks them on macOS and Windows.
+        # Like `cargo test`, nextest also builds every example.
         env:
           GPUI_LEAK_DETECTION: '1'
           RUST_LOG: info
-        shell: bash
         run: |
           read -r -a packages <<< "$PACKAGES"
-          cargo nextest run --locked "${packages[@]}" --no-fail-fast --no-tests=warn ${{ runner.os != 'Linux' && '--lib --bins --tests' || '' }}
+          cargo nextest run --locked "${packages[@]}" --no-fail-fast --no-tests=warn
       # nextest doesn't run doctests. They reuse the libraries it just built.
       - name: Run doctests
         if: ${{ !cancelled() }}
@@ -96,41 +83,9 @@ jobs:
         run: sccache --show-stats
         continue-on-error: true
 
-  macos_tests:
+  clippy:
     if: inputs.macos
-    name: Tests (macOS)
-    runs-on: macos-15
-    timeout-minutes: 60
-    steps: &desktop_test_steps
-      - *checkout
-      - *setup
-      - *install_nextest
-      - *test_packages
-      - *workspace_tests
-      - *cache_stats
-
-  windows_tests:
-    if: inputs.windows
-    name: Tests (Windows)
-    runs-on: windows-2022
-    timeout-minutes: 60
-    steps: *desktop_test_steps
-
-  linux_clippy:
-    if: inputs.linux
-    name: Clippy (Linux)
-    runs-on: ubuntu-22.04
-    timeout-minutes: 60
-    steps:
-      - *checkout
-      - *setup
-      - *linux_deps
-      - run: cargo clippy --locked --workspace --release --all-targets --all-features -- --deny warnings
-      - *cache_stats
-
-  macos_clippy:
-    if: inputs.macos
-    name: Clippy (macOS)
+    name: Clippy
     runs-on: macos-15
     timeout-minutes: 60
     steps:
@@ -148,9 +103,9 @@ jobs:
       - run: cargo clippy --locked --workspace --release --all-targets --all-features -- --deny warnings
       - *cache_stats
 
-  macos_intel_clippy:
+  intel_clippy:
     if: inputs.macos_intel
-    name: Clippy (macOS Intel)
+    name: Clippy (Intel)
     runs-on: macos-15
     timeout-minutes: 60
     steps:
@@ -159,37 +114,3 @@ jobs:
       - run: rustup target add x86_64-apple-darwin
       - run: cargo clippy --locked --workspace --release --all-targets --all-features --target x86_64-apple-darwin -- --deny warnings
       - *cache_stats
-
-  windows_clippy:
-    if: inputs.windows
-    name: Clippy (Windows)
-    runs-on: windows-2022
-    timeout-minutes: 60
-    steps:
-      - *checkout
-      - *setup
-      - run: cargo clippy --locked --workspace --release --all-targets --all-features -- --deny warnings
-      - *cache_stats
-
-  # Every other build here enables `test-support` (through dev-dependencies or
-  # `--all-features`), so only this one sees the crates as applications build
-  # them. It skips pull requests to keep them cheap. On Linux, `api_docs` in
-  # run_tests.yml runs the same check, since `cargo doc` builds the same crates.
-  macos_check:
-    if: inputs.macos && github.event_name != 'pull_request'
-    name: Check without test-support (macOS)
-    runs-on: macos-15
-    timeout-minutes: 60
-    steps: &check_steps
-      - *checkout
-      - *setup
-      - name: Check the workspace without dev-dependencies
-        run: cargo check --locked --workspace
-      - *cache_stats
-
-  windows_check:
-    if: inputs.windows && github.event_name != 'pull_request'
-    name: Check without test-support (Windows)
-    runs-on: windows-2022
-    timeout-minutes: 60
-    steps: *check_steps

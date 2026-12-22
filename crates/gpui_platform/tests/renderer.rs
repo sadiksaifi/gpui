@@ -1,7 +1,7 @@
 //! Rendering behavior that every platform's renderer must share.
 //!
 //! These tests draw scenes with [`gpui_platform::current_headless_renderer`]: Metal on macOS,
-//! Direct3D 11 on Windows and wgpu on Linux, and read back the pixels.
+//! and read back the pixels.
 
 use std::borrow::Cow;
 

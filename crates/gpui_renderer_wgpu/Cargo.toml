@@ -15,53 +15,38 @@ workspace = true
 path = "src/gpui_renderer_wgpu.rs"
 doctest = false
 
-[features]
-default = []
-bench-support = ["gpui/bench-support", "headless-renderer"]
-font-kit = ["dep:font-kit"]
-test-support = ["gpui/test-support", "headless-renderer"]
-# A renderer that draws scenes into an offscreen texture and reads them back.
-headless-renderer = ["gpui/headless-renderer", "dep:image"]
-
 [dependencies]
 gpui.workspace = true
 anyhow.workspace = true
-bytemuck.workspace = true
 cosmic-text = "0.19.0"
-etagere.workspace = true
 itertools.workspace = true
-image = { workspace = true, optional = true }
 log.workspace = true
 parking_lot.workspace = true
 profiling.workspace = true
-raw-window-handle.workspace = true
 smallvec.workspace = true
 swash.workspace = true
 unicode-bidi.workspace = true
 unicode-segmentation.workspace = true
 gpui_util.workspace = true
 
-# Optional: only needed on platforms with multiple font sources (e.g. Linux)
-# WARNING: If you change this, you must also publish a new version of zed-font-kit to crates.io
-font-kit = { workspace = true, optional = true }
-
-[target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies]
-wgpu = { workspace = true, features = ["std", "metal", "gles", "vulkan", "wgsl", "webgpu"] }
-
-[target.'cfg(not(any(target_os = "linux", target_os = "freebsd")))'.dependencies]
-wgpu = { workspace = true, default-features = true }
-
 [target.'cfg(target_family = "wasm")'.dependencies]
+bytemuck.workspace = true
+etagere.workspace = true
 js-sys.workspace = true
+raw-window-handle.workspace = true
 web-sys = { workspace = true, features = ["HtmlCanvasElement"] }
-wgpu = { workspace = true, features = ["webgl"] }
+wgpu = { workspace = true, default-features = true, features = ["webgl"] }
 
+# The renderer is built for the web, and natively only to test it.
 [dev-dependencies]
+bytemuck.workspace = true
 criterion.workspace = true
+etagere.workspace = true
 gpui = { workspace = true, features = ["bench-support"] }
 image.workspace = true
 # Validate shaders with the same Naga version that wgpu uses at runtime.
 naga = { version = "31.0.1", features = ["wgsl-in"] }
+wgpu = { workspace = true, default-features = true }
 
 [[bench]]
 name = "layout_line"

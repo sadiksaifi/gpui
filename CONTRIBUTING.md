@@ -61,7 +61,7 @@ When preparing your PR:
 
 We squash-merge pull requests, so the PR title becomes the commit subject on `main`.
 
-- **When the change has a clear focus, prefix the title with the crate or directory it centers on**, spelled exactly like its directory: `gpui_platform_windows:`, `gpui_macros:`, `sum_tree:` for `crates/`, and `docs:` or `website:` for those directories.
+- **When the change has a clear focus, prefix the title with the crate or directory it centers on**, spelled exactly like its directory: `gpui_platform_macos:`, `gpui_macros:`, `sum_tree:` for `crates/`, and `docs:` or `website:` for those directories.
 - **Use the primary crate even when supporting files change alongside it**, such as another crate it calls into, `Cargo.lock`, tests, examples, or `RELEASE_NOTES.md`. For example, `gpui_macros: Route Criterion through gpui's private re-exports` also touched `gpui`.
 - **Use `ci:`** for changes to `.github/`, including workflows, actions, and their scripts.
 - **Leave out the prefix when the change is cross-cutting** and has no single focus, such as a rename across many crates, a dependency bump, or root-level tooling. For example: `` Rename `ZED_` environment variables to `GPUI_` ``, `Drop dependency patches and document them as optional`.

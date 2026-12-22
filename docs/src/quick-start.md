@@ -25,12 +25,11 @@ cd my-app
 Add both crates to `my-app`:
 
 ```sh
-cargo add gpui gpui_platform --features gpui_platform/font-kit,gpui_platform/wayland,gpui_platform/x11
+cargo add gpui gpui_platform --features gpui_platform/font-kit
 ```
 
 `gpui` provides the UI types. `gpui_platform` connects them to your OS.
-`font-kit` renders text on macOS; `wayland` and `x11` let the app open windows
-on Linux. You can leave all three features enabled on Windows.
+Its `font-kit` feature renders text.
 
 ### From a source checkout {#from-source}
 
@@ -40,7 +39,7 @@ To use a local copy of GPUI instead, place the `gpui` checkout alongside
 ```toml
 [dependencies]
 gpui = { path = "../gpui/crates/gpui" }
-gpui_platform = { path = "../gpui/crates/gpui_platform", features = ["font-kit", "wayland", "x11"] }
+gpui_platform = { path = "../gpui/crates/gpui_platform", features = ["font-kit"] }
 ```
 
 ## 3. Write `main.rs` {#write-main}

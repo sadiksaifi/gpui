@@ -108,13 +108,10 @@ properties on their parent, such as text selection.
 
 ## Platform support {#platform-support}
 
-GPUI provides AccessKit adapters for macOS native accessibility, Windows UI
-Automation, and Linux AT-SPI. The Linux adapter is wired into both the Wayland
-and X11 backends. Which roles, states, and actions a user can access depends on
-the platform and the assistive tool.
+GPUI provides an AccessKit adapter for macOS native accessibility. Which roles,
+states, and actions a user can access depends on the assistive tool.
 
-Test on each desktop platform you ship to. Use a screen reader such as
-VoiceOver, Narrator, or Orca to navigate to your controls. Check that the reader
+Use a screen reader such as VoiceOver to navigate to your controls. Check that the reader
 announces their names and states, that you can activate them, and that focus
 stays predictable when the UI changes.
 

@@ -169,7 +169,7 @@ Register benchmark functions with `gpui::bench_group!` and `gpui::bench_main!` (
 | unset (default) | wall time | every counter the machine supports (below) |
 | `instructions` | process-wide retired instructions; fails fast if counters are unavailable | the rest, plus wall time |
 | `foreground-instructions` | the benchmark thread's retired instructions; fails fast if unavailable | the rest, plus wall time |
-| `cycles` / `foreground-cycles` | CPU cycles for the process or the benchmark thread; noisier than instructions, but the best primary on Windows | the rest, plus wall time |
+| `cycles` / `foreground-cycles` | CPU cycles for the process or the benchmark thread; noisier than instructions | the rest, plus wall time |
 | `allocations` | process-wide heap allocations; fails fast without `CountingAllocator` | the rest, plus wall time |
 | `foreground-allocations` | the benchmark thread's heap allocations, without background workers' timing noise; fails fast without `CountingAllocator` | the rest, plus wall time |
 | `wall-time` | wall time | nothing; no counters are opened |
@@ -180,14 +180,13 @@ Default secondaries, each skipped with a one-time note when unavailable:
 
 - **instructions** (process-wide) and **foreground instructions** (the benchmark thread only, where GPUI polls tasks, lays out, paints, and submits). Near-deterministic, so a ~0.1% spread is typical and small regressions are detectable. Blind to waits, memory stalls, and GPU shader work. Their ratio, **foreground share of instructions**, shows work moving between the foreground and background threads even when the total is flat; with a headless renderer it also exposes driver-thread submission work (about 7% of a small Metal frame).
 - **cycles**, **foreground cycles**, and **IPC** (`instructions / cycles`). Falling IPC with flat instructions means worse cache or branch behavior, not more work.
-- **branch misses** and **cache misses** (last-level), for diagnosing an IPC drop. Linux only.
-- **foreground context switches**: voluntary switches on the benchmark thread per iteration, i.e. how many times a frame blocked on a lock, channel, or fence. This is the metric that catches the waits instructions cannot see. Linux only.
+- **context switches** (process-wide): voluntary switches per iteration, i.e. how many times a thread blocked on a lock, channel, or fence. This is the metric that catches the waits instructions cannot see.
 - **page faults**: minor faults per iteration, a privilege-free proxy for fresh memory touched.
 - **allocations**, **foreground allocations**, and **allocated bytes**: heap allocations (reallocations count as one each) across every thread and on the benchmark thread alone, and the bytes requested across every thread, per iteration. Background workers allocate on their own schedule, so the foreground count excludes that noise. It can still vary between samples when the workload does, e.g. frames coalescing or caches growing in early samples, so a CI gate needs a small tolerance. Arena placements (GPUI's element arena) are not heap allocations and are not counted once the arena is warm. Needs `gpui::CountingAllocator` as the global allocator, which `gpui::bench_main!` installs; it wraps any allocator (`CountingAllocator<MiMalloc>`) and costs a few relaxed atomics per allocation. For heap held between iterations, read `bench_metrics::allocation_stats()` before and after setup (this needs a dependency on the `bench_metrics` crate from the same GPUI source); `live_bytes()` is allocated minus freed.
 
-Run one benchmark process per machine at a time. Hardware counters are per task, so instruction counts stay correct next to a concurrent `cargo bench`, but wall time, IPC, and cache misses share the hardware and degrade, and two processes requesting counters can exceed a core's counter slots, at which point the kernel multiplexes and the counts become scaled estimates (a warning is printed once). Within one process, benchmarks already run sequentially; process-wide counters can still attribute a previous benchmark's trailing background work to the next benchmark's first sample, which the foreground-thread metrics are immune to.
+Run one benchmark process per machine at a time. Hardware counters are per task, so instruction counts stay correct next to a concurrent `cargo bench`, but wall time and IPC share the hardware and degrade. Within one process, benchmarks already run sequentially; process-wide counters can still attribute a previous benchmark's trailing background work to the next benchmark's first sample, which the foreground-thread metrics are immune to.
 
-Platform support: on Linux, hardware counters come from `perf_event_open` and need `CAP_PERFMON` or `/proc/sys/kernel/perf_event_paranoid` at 2 or below; Docker's default seccomp profile and many cloud VMs block it, and the default mode then reports wall time plus the `getrusage` metrics. On Apple Silicon, instructions and cycles (both scopes) come from `proc_pid_rusage` and `thread_selfcounts` with no privileges; Intel Macs have no source. On Windows, only cycles (both scopes) are available, from `QueryProcessCycleTime` and `QueryThreadCycleTime` with no privileges. They count user and kernel mode and leave out time the thread was descheduled, so `foreground-cycles` is steadier than wall time, but clock speed and cache behavior still move it, and it can't resolve the sub-percent changes that instructions can. Don't compare Windows cycles with other platforms'. Criterion baselines are keyed by benchmark id, not measurement, so use distinct `--save-baseline` names when switching the primary on one machine.
+Platform support: on Apple Silicon, instructions and cycles (both scopes) come from `proc_pid_rusage` and `thread_selfcounts` with no privileges; Intel Macs have no source. Criterion baselines are keyed by benchmark id, not measurement, so use distinct `--save-baseline` names when switching the primary on one machine.
 
 Never present instructions alone for a latency claim; pair them with wall time and the frame metrics from the same run. Other Criterion measurements plug in with `criterion_group!` and `config = Criterion::default().with_measurement(gpui::BenchMeasurement::new(primary).with_secondary("name", other))`.
 
@@ -275,13 +274,11 @@ Do not benchmark a detached entity and call the result rendering performance. Do
 
 `#[gpui::bench]` constructs its platform through `gpui::bench_platform` and requests `gpui_platform::current_headless_renderer`.
 
-On macOS the headless renderer uses Metal, and on Linux it uses wgpu, without showing a window. `bench_renderer` shapes text with the platform text system, builds the scene, exercises the sprite atlas, and submits the frame to the GPU on present. This catches CPU rendering, glyph, atlas, scene, and GPU-submission regressions that a no-op renderer misses.
-
-On platforms without a headless renderer (currently Windows), GPUI still performs CPU-side window work, but presenting discards the scene and does not measure real GPU submission. State this limitation in results.
+The headless renderer uses Metal without showing a window. `bench_renderer` shapes text with the platform text system, builds the scene, exercises the sprite atlas, and submits the frame to the GPU on present. This catches CPU rendering, glyph, atlas, scene, and GPU-submission regressions that a no-op renderer misses.
 
 `BenchReport` is printed once per benchmark, and once per input for `inputs = ...` benchmarks, labeled with the Criterion benchmark id so the two can be correlated. Depending on the pinned revision, it can include:
 
-- secondary measurements per iteration (median, min, max): instructions, foreground instructions, cycles, IPC, branch and cache misses, foreground context switches, page faults;
+- secondary measurements per iteration (median, min, max): instructions, foreground instructions, cycles, IPC, context switches, page faults;
 - dirty-to-draw duration;
 - draw and present intervals;
 - invalidations per frame;
@@ -442,12 +439,11 @@ Before accepting a GPUI benchmark, verify:
 - [ ] Cache state is controlled and documented.
 - [ ] A responsiveness signal competes with the heavy work when foreground starvation matters.
 - [ ] Frame metrics and completion throughput are both reported.
-- [ ] Instructions and IPC (Linux and Apple Silicon) and foreground context switches (Linux) are reported next to wall time, and none is presented alone as the whole result.
+- [ ] Instructions and IPC (Apple Silicon) and context switches are reported next to wall time, and none is presented alone as the whole result.
 - [ ] Final correctness, ordering, and work counts are asserted.
 - [ ] The workload completes under bounded smoke and measured runs.
 - [ ] The same benchmark code runs on baseline and candidate.
 - [ ] Results include raw percentiles, maxima, and confidence information, and disclose regressions.
-- [ ] The headless renderer used (Metal on macOS, wgpu on Linux) or the lack of one is stated.
 - [ ] A deterministic regression test covers the non-timing invariant where practical.
 - [ ] Benchmark and profile commands are bounded to five minutes and not run concurrently.
 

@@ -1,13 +1,10 @@
-// todo("windows"): remove
-#![cfg_attr(windows, allow(dead_code))]
-
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    AtlasTextureId, AtlasTile, Background, Bounds, ClientFrame, ContentMask, Corners, DevicePixels,
-    Edges, HitboxId, Hsla, NativeViewId, Path, PathTiles, Pixels, Point, Radians, Rgba,
-    ScaledPixels, Size, TimedTransformation, bounds_tree::BoundsTree, point,
+    AtlasTextureId, AtlasTile, Background, Bounds, ContentMask, Corners, DevicePixels, Edges,
+    HitboxId, Hsla, NativeViewId, Path, PathTiles, Pixels, Point, Radians, Rgba, ScaledPixels,
+    Size, TimedTransformation, bounds_tree::BoundsTree, point,
 };
 use smallvec::SmallVec;
 use std::{
@@ -72,8 +69,6 @@ pub struct Scene {
     pub surfaces: Vec<PaintSurface>,
     pub native_views: Vec<PaintNativeView>,
     animations: Vec<SpriteAnimation>,
-    /// Applied by the renderer after every primitive. See [`ClientFrame`].
-    pub client_frame: Option<ScaledClientFrame>,
 }
 
 #[expect(missing_docs)]
@@ -96,7 +91,6 @@ impl Scene {
         self.surfaces.clear();
         self.native_views.clear();
         self.animations.clear();
-        self.client_frame = None;
     }
 
     /// Inserts a sprite that [`Self::advance_animations`] keeps moving. The
@@ -512,13 +506,6 @@ impl Scene {
             .retain(|native_view| first_painted.contains(&(native_view.id, native_view.hitbox_id)));
     }
 
-    #[cfg_attr(
-        all(
-            any(target_os = "linux", target_os = "freebsd"),
-            not(any(feature = "x11", feature = "wayland"))
-        ),
-        allow(dead_code)
-    )]
     pub fn batches(&self) -> impl Iterator<Item = PrimitiveBatch> + '_ {
         BatchIterator {
             backdrop_filters_start: 0,
@@ -597,13 +584,6 @@ pub fn quad_depth(quad_id: u32, scale: f32) -> f32 {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Default)]
-#[cfg_attr(
-    all(
-        any(target_os = "linux", target_os = "freebsd"),
-        not(any(feature = "x11", feature = "wayland"))
-    ),
-    allow(dead_code)
-)]
 pub(crate) enum PrimitiveKind {
     Shadow,
     #[default]
@@ -741,13 +721,6 @@ impl Primitive {
     }
 }
 
-#[cfg_attr(
-    all(
-        any(target_os = "linux", target_os = "freebsd"),
-        not(any(feature = "x11", feature = "wayland"))
-    ),
-    allow(dead_code)
-)]
 struct BatchIterator<'a> {
     backdrop_filters_start: usize,
     backdrop_filters_iter: Peekable<slice::Iter<'a, BackdropFilter>>,
@@ -989,13 +962,6 @@ impl<'a> Iterator for BatchIterator<'a> {
 }
 
 #[derive(Debug)]
-#[cfg_attr(
-    all(
-        any(target_os = "linux", target_os = "freebsd"),
-        not(any(feature = "x11", feature = "wayland"))
-    ),
-    allow(dead_code)
-)]
 #[allow(missing_docs)]
 pub enum PrimitiveBatch {
     BackdropFilters(Range<usize>),
@@ -1200,8 +1166,8 @@ pub enum BackdropPass {
     Composite = 2,
 }
 
-/// Shader parameters of one backdrop pass. The layout matches the Metal, WGSL uniform,
-/// and HLSL constant buffer declarations: `vec2`s start at 8-byte offsets and `vec4`s at
+/// Shader parameters of one backdrop pass. The layout matches the Metal and WGSL uniform
+/// declarations: `vec2`s start at 8-byte offsets and `vec4`s at
 /// 16-byte offsets.
 #[derive(Clone, Copy, Debug, Default)]
 #[repr(C)]
@@ -1426,110 +1392,6 @@ pub struct Shadow {
 impl From<Shadow> for Primitive {
     fn from(shadow: Shadow) -> Self {
         Primitive::Shadow(shadow)
-    }
-}
-
-/// A [`ClientFrame`] in the device pixels of a frame.
-///
-/// Renderers apply it after every primitive: they multiply the target by the coverage of the
-/// rounded `bounds`, clearing the pixels outside the window's shape, and then draw `shadows`.
-#[derive(Clone, Debug)]
-pub struct ScaledClientFrame {
-    /// The window's shape.
-    pub bounds: Bounds<ScaledPixels>,
-    /// Rounds the shape. Corners with a tiled edge are square.
-    pub corner_radii: Corners<ScaledPixels>,
-    /// Drop shadows clipped out of the shape.
-    pub shadows: Vec<Shadow>,
-}
-
-impl ScaledClientFrame {
-    /// Scales `frame` for a viewport of `viewport_size`. `None` when the frame changes no
-    /// pixel, because the shape covers the viewport with square corners.
-    pub fn new(
-        frame: &ClientFrame,
-        viewport_size: Size<Pixels>,
-        scale_factor: f32,
-    ) -> Option<Self> {
-        let tiling = frame.tiling;
-        let inset = |tiled: bool| {
-            if tiled {
-                0.0
-            } else {
-                (frame.inset.0 * scale_factor).round().max(0.0)
-            }
-        };
-        let width = viewport_size.width.0 * scale_factor;
-        let height = viewport_size.height.0 * scale_factor;
-        let left = inset(tiling.left).min(width);
-        let top = inset(tiling.top).min(height);
-        let right = (width - inset(tiling.right)).max(left);
-        let bottom = (height - inset(tiling.bottom)).max(top);
-        let bounds = Bounds::from_corners(
-            point(ScaledPixels(left), ScaledPixels(top)),
-            point(ScaledPixels(right), ScaledPixels(bottom)),
-        );
-
-        let radius = (frame.corner_radius.0 * scale_factor)
-            .min((right - left).min(bottom - top) / 2.0)
-            .max(0.0);
-        let corner = |first_tiled: bool, second_tiled: bool| {
-            ScaledPixels(if first_tiled || second_tiled {
-                0.0
-            } else {
-                radius
-            })
-        };
-        let corner_radii = Corners {
-            top_left: corner(tiling.top, tiling.left),
-            top_right: corner(tiling.top, tiling.right),
-            bottom_right: corner(tiling.bottom, tiling.right),
-            bottom_left: corner(tiling.bottom, tiling.left),
-        };
-
-        let covers_viewport = left == 0.0 && top == 0.0 && right == width && bottom == height;
-        let square = corner_radii == Corners::default();
-        if covers_viewport && square {
-            return None;
-        }
-
-        let viewport = ContentMask {
-            bounds: Bounds::new(
-                point(ScaledPixels(0.0), ScaledPixels(0.0)),
-                Size::new(ScaledPixels(width), ScaledPixels(height)),
-            ),
-        };
-        let shadows = frame
-            .shadows
-            .iter()
-            .filter(|shadow| !shadow.inset)
-            .map(|shadow| {
-                let blur_radius = shadow.blur_radius.scale(scale_factor);
-                let shape_bounds = (bounds + shadow.offset.scale(scale_factor))
-                    .dilate(shadow.spread_radius.scale(scale_factor));
-                Shadow {
-                    order: 0,
-                    blur_radius,
-                    // Leave room for the tail of the blur, as window drop shadows do.
-                    bounds: shape_bounds.dilate(blur_radius * 3.),
-                    corner_radii: Corners::default(),
-                    content_mask: viewport,
-                    color: shadow.color,
-                    shape_bounds,
-                    shape_corner_radii: corner_radii,
-                    inset: false.into(),
-                    outside_only: true.into(),
-                    element_bounds: bounds,
-                    element_corner_radii: corner_radii,
-                }
-            })
-            .collect();
-
-        Some(Self {
-            bounds,
-            corner_radii,
-            shadows,
-        })
     }
 }
 
@@ -1926,14 +1788,7 @@ impl From<PaintedPath> for Primitive {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{BoxShadow, Tiling, bounds, point, size};
-
-    fn test_bounds(x: f32, y: f32, width: f32, height: f32) -> Bounds<ScaledPixels> {
-        bounds(
-            point(ScaledPixels(x), ScaledPixels(y)),
-            size(ScaledPixels(width), ScaledPixels(height)),
-        )
-    }
+    use crate::{point, size};
 
     fn square(x: f32) -> Bounds<ScaledPixels> {
         Bounds {
@@ -2179,92 +2034,6 @@ mod tests {
         assert_eq!(nested.quads.len(), first.quads.len());
         assert_eq!(nested.underlines.len(), first.underlines.len());
         assert_eq!(nested.native_views.len(), first.native_views.len());
-    }
-
-    #[test]
-    fn client_frame_insets_and_rounds_untiled_edges() {
-        let frame = ClientFrame {
-            inset: crate::px(10.0),
-            corner_radius: crate::px(8.0),
-            tiling: Tiling::default(),
-            shadows: smallvec::smallvec![
-                BoxShadow::new(crate::px(0.0), crate::px(2.0), crate::black())
-                    .blur_radius(crate::px(6.0))
-                    .spread_radius(crate::px(1.0)),
-            ],
-        };
-        let scaled =
-            ScaledClientFrame::new(&frame, size(crate::px(200.0), crate::px(100.0)), 2.0).unwrap();
-
-        assert_eq!(scaled.bounds, test_bounds(20.0, 20.0, 360.0, 160.0));
-        assert_eq!(scaled.corner_radii, Corners::all(ScaledPixels(16.0)));
-        let [shadow] = scaled.shadows.as_slice() else {
-            panic!("expected one shadow");
-        };
-        assert_eq!(shadow.shape_bounds, test_bounds(18.0, 22.0, 364.0, 164.0));
-        assert_eq!(shadow.shape_corner_radii, scaled.corner_radii);
-        assert_eq!(shadow.bounds, test_bounds(-18.0, -14.0, 436.0, 236.0));
-        assert_eq!(shadow.blur_radius, ScaledPixels(12.0));
-        assert_eq!(shadow.element_bounds, scaled.bounds);
-        assert!(shadow.outside_only.as_bool());
-        assert_eq!(
-            shadow.content_mask.bounds,
-            test_bounds(0.0, 0.0, 400.0, 200.0)
-        );
-    }
-
-    #[test]
-    fn client_frame_squares_corners_on_tiled_edges() {
-        let frame = ClientFrame {
-            inset: crate::px(10.0),
-            corner_radius: crate::px(8.0),
-            tiling: Tiling {
-                left: true,
-                ..Tiling::default()
-            },
-            shadows: smallvec::smallvec![
-                BoxShadow::new(crate::px(0.0), crate::px(0.0), crate::black()).inset(),
-            ],
-        };
-        let scaled =
-            ScaledClientFrame::new(&frame, size(crate::px(200.0), crate::px(100.0)), 1.0).unwrap();
-
-        assert_eq!(scaled.bounds, test_bounds(0.0, 10.0, 190.0, 80.0));
-        assert_eq!(
-            scaled.corner_radii,
-            Corners {
-                top_left: ScaledPixels(0.0),
-                top_right: ScaledPixels(8.0),
-                bottom_right: ScaledPixels(8.0),
-                bottom_left: ScaledPixels(0.0),
-            }
-        );
-        assert!(scaled.shadows.is_empty(), "inset shadows are ignored");
-    }
-
-    #[test]
-    fn client_frame_that_changes_no_pixel_is_skipped() {
-        let viewport = size(crate::px(200.0), crate::px(100.0));
-        let tiled = ClientFrame {
-            inset: crate::px(10.0),
-            corner_radius: crate::px(8.0),
-            tiling: Tiling::tiled(),
-            shadows: Default::default(),
-        };
-        assert!(ScaledClientFrame::new(&tiled, viewport, 1.0).is_none());
-        assert!(ScaledClientFrame::new(&ClientFrame::default(), viewport, 1.0).is_none());
-    }
-
-    #[test]
-    fn client_frame_clamps_radius_to_the_shape() {
-        let frame = ClientFrame {
-            inset: crate::px(0.0),
-            corner_radius: crate::px(80.0),
-            ..ClientFrame::default()
-        };
-        let scaled =
-            ScaledClientFrame::new(&frame, size(crate::px(200.0), crate::px(100.0)), 1.0).unwrap();
-        assert_eq!(scaled.corner_radii, Corners::all(ScaledPixels(50.0)));
     }
 }
 

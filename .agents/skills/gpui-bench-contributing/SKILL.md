@@ -21,7 +21,7 @@ GPUI crates use these feature names:
 
 The `#[gpui::bench]` attribute keeps its existing name. The Cargo feature describes support consumed by benchmark targets, not the benchmark declaration itself. `gpui`'s `bench` feature is a compatibility alias kept for applications that still use it; don't use it inside the repository.
 
-`gpui_platform/bench-support` forwards to `gpui`, `gpui_platform_macos`, and `gpui_renderer_wgpu`. When adding a seam to a backend crate, add a `bench-support` feature there, forward it from `gpui_platform`, and gate the seam with `#[cfg(any(test, feature = "bench-support"))]`. Then check that `cargo tree -p gpui_platform -e normal,build,dev,features --features bench-support` contains no `test-support`.
+`gpui_platform/bench-support` forwards to `gpui` and `gpui_platform_macos`. When adding a seam to a backend crate, add a `bench-support` feature there, forward it from `gpui_platform`, and gate the seam with `#[cfg(any(test, feature = "bench-support"))]`. Then check that `cargo tree -p gpui_platform -e normal,build,dev,features --features bench-support` contains no `test-support`.
 
 GPUI's own GPUI benchmarks live in `crates/gpui_platform/benches`. Declare new ones there with `harness = false` and `required-features = ["bench-support"]`.
 
@@ -54,7 +54,7 @@ Tests that read the machine's hardware or OS counters are `#[ignore]`d, because 
 
 ## Comparing revisions
 
-For GPUI's own renderer and frame benchmarks in `gpui_platform`, `script/gpui-bench-compare BASELINE CANDIDATE` does steps 3 to 7 of `gpui-bench`'s before-and-after method: it builds both revisions once with the invoking checkout's benchmark code, alternates bounded runs with foreground instructions as the primary metric, and keeps raw logs and a `summary.json` under `target/gpui-bench-compare`. Narrow it with `--filter '<criterion regex>'`, and run `script/gpui-bench-compare --help` for the other options. It requires Python 3.12+ on Linux or macOS.
+For GPUI's own renderer and frame benchmarks in `gpui_platform`, `script/gpui-bench-compare BASELINE CANDIDATE` does steps 3 to 7 of `gpui-bench`'s before-and-after method: it builds both revisions once with the invoking checkout's benchmark code, alternates bounded runs with foreground instructions as the primary metric, and keeps raw logs and a `summary.json` under `target/gpui-bench-compare`. Narrow it with `--filter '<criterion regex>'`, and run `script/gpui-bench-compare --help` for the other options. It requires Python 3.12+.
 
 ## Pull requests
 

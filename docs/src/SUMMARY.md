@@ -26,8 +26,6 @@
 # Platform Support
 
 - [macOS](./platforms/macos.md)
-- [Windows](./platforms/windows.md)
-- [Linux](./platforms/linux.md)
 - [Web](./platforms/web.md)
 
 # Examples

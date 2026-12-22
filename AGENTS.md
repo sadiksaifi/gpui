@@ -21,35 +21,32 @@ and `docs/`. For what we merge, read [CONTRIBUTING.md](CONTRIBUTING.md).
 ## Platform backends
 
 - When changing platform behavior, build or test on the affected target. A
-  macOS workspace build can compile an empty Linux or Windows backend without
-  checking the code you changed. Check `x11` and `wayland` independently when
-  touching Linux feature gates.
-- Never update `App` or a window synchronously from an OS callback. Win32 and
-  AppKit re-enter window procedures and delegates while GPUI is already
-  updating, which panics with a double borrow or deadlocks. Defer the work to
-  the foreground executor.
+  macOS workspace build compiles an empty iOS or web backend without checking
+  the code you changed.
+- Never update `App` or a window synchronously from an OS callback. AppKit
+  re-enters delegates while GPUI is already updating, which panics with a double
+  borrow or deadlocks. Defer the work to the foreground executor.
 - Don't make blocking OS calls on the foreground thread: XPC and notification
   services, modal dialogs, the credential store, and system font refreshes.
 - Run work on GPUI's executors, not on threads from `std::thread`. Work that
-  needs a thread of its own, such as blocking calls into a COM apartment, goes
-  on `BackgroundExecutor::dedicated().name(..).spawn(..)`,
+  needs a thread of its own goes on
+  `BackgroundExecutor::dedicated().name(..).spawn(..)`,
   which the test scheduler can drive.
 - When code must pick an implementation for every target, write one
   `cfg_select!` with a `_` arm for the rest, not a run of `#[cfg]` blocks
   closed by a hand-written `not(any(...))`. `cfg_select!` takes the first
   matching arm, so adding a platform can't leave a target matching two blocks
   or none.
-- Backends differ in which callbacks fire and when (for example, Wayland does
-  not send a resize callback for every configure). Check each backend instead
+- Backends differ in which callbacks fire and when. Check each backend instead
   of assuming another backend's ordering.
 
 ## Unsafe code and FFI
 
-- Don't trust OS nullability annotations. AppKit and Win32 APIs documented as
+- Don't trust OS nullability annotations. AppKit APIs documented as
   non-null do return null; check before use.
 - Memory passed to the OS by pointer must outlive every use the OS can make of
   it, not only the call.
-- Structs shared with shaders must match the shader's layout on Metal, HLSL and
+- Structs shared with shaders must match the shader's layout on Metal and
   WGSL, with no implicit padding.
 - Write a `SAFETY` comment for each `unsafe` block. Don't mark a function
   `unsafe fn` only because its body contains `unsafe`.

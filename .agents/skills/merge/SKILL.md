@@ -94,9 +94,7 @@ Scale the checks to what the change touches. These mirror
   - `cargo clippy --locked --release --all-targets --all-features -- --deny warnings`
   - `cargo nextest run --locked` if nextest is installed, otherwise
     `cargo test --locked`.
-  - Follow `AGENTS.md`: build or test on the affected platform target, and
-    check `x11` and `wayland` independently when touching Linux feature gates,
-    e.g. `cargo check --locked -p gpui_platform --no-default-features --features x11`.
+  - Follow `AGENTS.md`: build or test on the affected platform target.
     If you can't build for the affected target here, record it as a testing
     gap.
 - Docs changes (`docs/`): `npx --yes prettier@3.5.0 --check src/` from `docs/`
@@ -116,7 +114,7 @@ Follow `CONTRIBUTING.md` and `.github/pull_request_template.md`.
   crate or directory the change centers on (`ci:` for `.github/`), or no prefix
   for cross-cutting changes, then an imperative, sentence-case description with
   no trailing period and identifiers in backticks, e.g.
-  `gpui_platform_windows: Apply mouse wheel setting changes without restarting`.
+  `gpui_platform_macos: End IME composition on mouse down`.
 - **Summary:** what problem the change solves, how, and why it matters. Write
   it from the diff and the user's request. If the PR already has a summary,
   keep it and update it only where the change has moved on. Add `Closes #N` for

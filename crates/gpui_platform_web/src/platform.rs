@@ -14,7 +14,7 @@ use gpui::{
     ImageFormat, Keymap, Menu, MenuItem, PathPromptOptions, Platform, PlatformDisplay,
     PlatformGestures, PlatformKeyboardLayout, PlatformKeyboardMapper, PlatformTextSystem,
     PlatformWindow, ScrollPhysics, Task, ThermalState, WindowAppearance, WindowBackgroundSupport,
-    WindowKind, WindowParams, popup::PopupNotSupportedError,
+    WindowKind, WindowParams,
 };
 use gpui_renderer_wgpu::{PreparedWebGraphics, WebBackendPreference, WgpuContext, wgpu};
 use std::{
@@ -380,7 +380,6 @@ impl Platform for WebPlatform {
     ) -> anyhow::Result<Box<dyn PlatformWindow>> {
         match &params.kind {
             WindowKind::Normal => {}
-            WindowKind::AnchoredPopup(_) => return Err(PopupNotSupportedError.into()),
             WindowKind::PopUp => {
                 return Err(WebWindowError::UnsupportedWindowKind("popup windows").into());
             }
@@ -559,10 +558,6 @@ impl Platform for WebPlatform {
         Task::ready(Err(anyhow::anyhow!(
             "Idle sleep prevention for {reason:?} is not supported in the browser"
         )))
-    }
-
-    fn compositor_name(&self) -> &'static str {
-        "Web"
     }
 
     fn app_path(&self) -> Result<PathBuf> {

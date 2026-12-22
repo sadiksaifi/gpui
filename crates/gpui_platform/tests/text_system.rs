@@ -1,8 +1,7 @@
 //! Text shaping behavior that every platform's text system must share.
 //!
-//! These tests run against [`gpui_platform::current_text_system`]: CoreText on macOS,
-//! DirectWrite on Windows and cosmic-text on Linux. They load only fonts bundled in the
-//! repository, because system fonts differ between machines.
+//! These tests run against [`gpui_platform::current_text_system`]: CoreText on macOS.
+//! They load only fonts bundled in the repository, because system fonts differ between machines.
 
 use anyhow::{Context as _, Result};
 use gpui::{
@@ -17,9 +16,6 @@ use std::{
 };
 
 const VARIABLE_FONT: &[u8] = include_bytes!("../../gpui/test_fonts/GpuiTestVariable.ttf");
-/// A weight axis from 100 to 900 and no named instances; covers "m" and "l".
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
-const WEIGHT_AXIS_FONT: &[u8] = include_bytes!("../../gpui/test_fonts/GpuiTestWeightAxis.ttf");
 const IBM_PLEX: &[u8] =
     include_bytes!("../../../assets/fonts/ibm-plex-sans/IBMPlexSans-Regular.ttf");
 const LILEX: &[u8] = include_bytes!("../../../assets/fonts/lilex/Lilex-Regular.ttf");
@@ -128,60 +124,6 @@ fn variable_font_draws_bold_with_its_bold_instance() -> Result<()> {
     Ok(())
 }
 
-/// A variable font is drawn at a weight between its named instances.
-///
-/// CoreText and DirectWrite provide only a variable font's named instances, so this holds only for
-/// cosmic-text, used on Linux and the web, until #419 and #420.
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
-#[test]
-fn variable_font_draws_weights_between_its_named_instances() -> Result<()> {
-    let text_system = gpui_platform::current_text_system();
-    text_system.add_fonts(vec![Cow::Borrowed(VARIABLE_FONT)])?;
-
-    let widths = [FontWeight::NORMAL, FontWeight(550.), FontWeight::BOLD]
-        .into_iter()
-        .map(|weight| {
-            let font_id = text_system.font_id(&Font {
-                weight,
-                ..font("GpuiTestVariable")
-            })?;
-            ink_width(&*text_system, font_id, 'l')
-        })
-        .collect::<Result<Vec<_>>>()?;
-    assert!(
-        widths.is_sorted_by(|a, b| a < b),
-        "stems at 400, 550 and 700 should widen, got {widths:?}"
-    );
-    Ok(())
-}
-
-/// A variable font without named instances is drawn at the requested weight.
-///
-/// CoreText and DirectWrite provide only a variable font's named instances, so this holds only for
-/// cosmic-text, used on Linux and the web, until #419 and #420.
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
-#[test]
-fn variable_font_without_named_instances_draws_the_requested_weight() -> Result<()> {
-    let text_system = gpui_platform::current_text_system();
-    text_system.add_fonts(vec![Cow::Borrowed(WEIGHT_AXIS_FONT)])?;
-
-    let widths = [FontWeight::THIN, FontWeight::NORMAL, FontWeight::BLACK]
-        .into_iter()
-        .map(|weight| {
-            let font_id = text_system.font_id(&Font {
-                weight,
-                ..font("GpuiTestWeightAxis")
-            })?;
-            ink_width(&*text_system, font_id, 'l')
-        })
-        .collect::<Result<Vec<_>>>()?;
-    assert!(
-        widths.is_sorted_by(|a, b| a < b),
-        "stems at 100, 400 and 900 should widen, got {widths:?}"
-    );
-    Ok(())
-}
-
 #[test]
 fn combining_marks_are_positioned_over_their_base() -> Result<()> {
     let text_system = text_system_with_ibm_plex()?;
@@ -258,19 +200,15 @@ fn layout_line_with_mixed_direction_paragraphs() -> Result<()> {
 fn layout_line_orders_words_by_the_paragraph_direction() -> Result<()> {
     let text_system = text_system_with_ibm_plex()?;
 
-    let mut cases: Vec<(&str, &[char])> = vec![
+    let cases: Vec<(&str, &[char])> = vec![
         // Right-to-left paragraphs.
         ("\u{0633}\u{0645} ab", &['\u{0633}', '\u{0645}', 'b', 'a']),
         // Left-to-right paragraphs.
         ("ab \u{0633}\u{0645}", &['\u{0633}', '\u{0645}', 'b', 'a']),
         ("12 ab \u{0633}", &['\u{0633}', 'b', 'a', '2', '1']),
+        // Digits and spaces are weak or neutral, so the first strong character is the Arabic one.
+        ("12 \u{0633} ab", &['2', '1', '\u{0633}', 'b', 'a']),
     ];
-    // Digits and spaces are weak or neutral, so the first strong character is the Arabic one.
-    // cosmic-text 0.19 drops digits at the start of a right-to-left line, so this case doesn't
-    // run on Linux.
-    if cfg!(any(target_os = "macos", target_os = "windows")) {
-        cases.push(("12 \u{0633} ab", &['2', '1', '\u{0633}', 'b', 'a']));
-    }
     for (text, right_to_left) in cases {
         let layout = layout_text(&*text_system, text)?;
         let x = |character: char| {
@@ -494,9 +432,6 @@ fn separators_take_no_space_in_shaped_lines() -> Result<()> {
     Ok(())
 }
 
-/// cosmic-text shapes neighboring spans whose family, stretch, style, weight and features match
-/// as one, whatever their other attributes, so ligatures form across runs on Linux.
-#[cfg(any(target_os = "macos", target_os = "windows"))]
 #[test]
 fn ligatures_break_between_font_runs() -> Result<()> {
     let text_system = gpui_platform::current_text_system();
@@ -556,9 +491,6 @@ fn ligatures_break_between_font_runs() -> Result<()> {
     Ok(())
 }
 
-/// cosmic-text shapes neighboring spans whose family, stretch, style, weight and features match
-/// as one, whatever their other attributes, so ligatures form across runs on Linux.
-#[cfg(any(target_os = "macos", target_os = "windows"))]
 #[test]
 fn ligatures_break_between_font_runs_falling_back_to_one_font() -> Result<()> {
     let text_system = gpui_platform::current_text_system();
@@ -612,15 +544,7 @@ fn ligatures_break_between_font_runs_falling_back_to_one_font() -> Result<()> {
 /// A byte order mark shapes no glyph and takes no space: the glyphs around it sit where they would
 /// without it, each at its own character's index.
 ///
-/// U+FEFF is a default-ignorable code point. CoreText and DirectWrite leave it out of the shaped
-/// glyphs. HarfBuzz, and so cosmic-text on Linux, hides it instead: it shapes it as the font's
-/// space glyph with a zero advance, and only removes it with
-/// `BufferFlags::REMOVE_DEFAULT_IGNORABLES`, which cosmic-text neither sets nor exposes. That glyph
-/// draws nothing and takes no space, but it sits at the same x as the glyph after it, so
-/// `LineLayout::closest_index_for_x` at that x returns the mark's index on Linux and the following
-/// character's index elsewhere: a click between "a" and "b" in "a\u{feff}b" puts the caret before
-/// the mark on Linux and after it on macOS and Windows. Until cosmic-text can remove the glyph, only
-/// CoreText and DirectWrite are checked for shaping no glyph at the mark.
+/// U+FEFF is a default-ignorable code point, which CoreText leaves out of the shaped glyphs.
 #[test]
 fn byte_order_marks_shape_no_glyphs() -> Result<()> {
     let text_system = text_system_with_ibm_plex()?;
@@ -657,9 +581,7 @@ fn byte_order_marks_shape_no_glyphs() -> Result<()> {
             .iter()
             .flat_map(|run| run.glyphs.iter())
             .partition(|glyph| text[glyph.index..].starts_with('\u{feff}'));
-        if cfg!(any(target_os = "macos", target_os = "windows")) {
-            assert!(marks.is_empty(), "{context}: glyphs at the mark: {marks:?}");
-        }
+        assert!(marks.is_empty(), "{context}: glyphs at the mark: {marks:?}");
         assert_eq!(
             letters
                 .iter()
@@ -835,10 +757,6 @@ fn tabs_advance_to_the_next_four_space_stop() -> Result<()> {
 
 /// The tab interval comes from the line's first font, even for tabs in runs of another font,
 /// and line and paragraph separators between tabs take no space.
-///
-/// cosmic-text, used on Linux and the web, measures each tab against the space of the tab's own
-/// font instead, so this holds only for CoreText and DirectWrite.
-#[cfg(any(target_os = "macos", target_os = "windows"))]
 #[test]
 fn tab_stops_use_the_initial_font() -> Result<()> {
     let platform_text_system = gpui_platform::current_text_system();
@@ -1113,91 +1031,6 @@ fn fallback_fonts_shape_characters_only_a_heavier_face_covers() -> Result<()> {
     Ok(())
 }
 
-/// A font that lacks the requested weight falls back to the face of that weight.
-///
-/// CoreText picks fallback faces for the weight of the face that was matched instead, so this
-/// isn't checked on macOS until #418.
-#[cfg(not(target_os = "macos"))]
-#[test]
-fn fallback_fonts_follow_a_weight_the_font_lacks() -> Result<()> {
-    let text_system = gpui_platform::current_text_system();
-    text_system.add_fonts(vec![
-        Cow::Borrowed(COLOR_FONT),
-        Cow::Borrowed(FALLBACK_REGULAR),
-        Cow::Borrowed(FALLBACK_BOLD),
-    ])?;
-
-    for weight in [FontWeight::NORMAL, FontWeight::BOLD] {
-        let font_id = text_system.font_id(&Font {
-            weight,
-            fallbacks: Some(FontFallbacks::from_fonts(vec!["GpuiTestFallback".into()])),
-            ..font("GpuiTestColor")
-        })?;
-        let fallback_id = text_system.font_id(&Font {
-            weight,
-            ..font("GpuiTestFallback")
-        })?;
-
-        let layout = text_system.layout_line("Ay", px(16.), &[FontRun { font_id, len: 2 }]);
-
-        assert_eq!(
-            shaped_glyph_at(&*text_system, &layout, 1),
-            expected_glyph(&*text_system, fallback_id, 'y'),
-            "a font with only a regular face falls back to the face of the requested weight {weight:?}"
-        );
-    }
-    Ok(())
-}
-
-/// A variable fallback font is drawn at the requested weight when the font lacks it.
-///
-/// CoreText and DirectWrite provide only a variable font's named instances, so this holds only for
-/// cosmic-text, used on Linux and the web, until #419 and #420.
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
-#[test]
-fn variable_fallback_fonts_draw_a_weight_the_font_lacks() -> Result<()> {
-    let text_system = gpui_platform::current_text_system();
-    text_system.add_fonts(vec![
-        Cow::Borrowed(COLOR_FONT),
-        Cow::Borrowed(WEIGHT_AXIS_FONT),
-    ])?;
-
-    let widths = [FontWeight::THIN, FontWeight::NORMAL, FontWeight::BLACK]
-        .into_iter()
-        .map(|weight| {
-            let font_id = text_system.font_id(&Font {
-                weight,
-                fallbacks: Some(FontFallbacks::from_fonts(vec!["GpuiTestWeightAxis".into()])),
-                ..font("GpuiTestColor")
-            })?;
-            let layout = text_system.layout_line("Al", px(16.), &[FontRun { font_id, len: 2 }]);
-            let (fallback_id, glyph_id) = layout
-                .runs
-                .iter()
-                .find_map(|run| {
-                    let glyph = run.glyphs.iter().find(|glyph| glyph.index == 1)?;
-                    Some((run.font_id, glyph.id))
-                })
-                .context("no glyph for 'l'")?;
-            assert_eq!(
-                Some(FaceGlyph::new(&*text_system, fallback_id, glyph_id)),
-                expected_glyph(
-                    &*text_system,
-                    text_system.font_id(&font("GpuiTestWeightAxis"))?,
-                    'l'
-                ),
-                "'l' falls back to GpuiTestWeightAxis at {weight:?}"
-            );
-            glyph_ink_width(&*text_system, fallback_id, glyph_id)
-        })
-        .collect::<Result<Vec<_>>>()?;
-    assert!(
-        widths.is_sorted_by(|a, b| a < b),
-        "fallback stems at 100, 400 and 900 should widen, got {widths:?}"
-    );
-    Ok(())
-}
-
 #[test]
 fn adding_the_same_fonts_twice_keeps_one_family_and_its_fallbacks() -> Result<()> {
     let text_system = gpui_platform::current_text_system();
@@ -1434,13 +1267,8 @@ enum ColorGlyphDrawing {
 
 #[test]
 fn colr_v1_glyphs_are_drawn() -> Result<()> {
-    // DirectWrite is asked only for COLRv0 layers, and swash draws only those, so both
-    // draw a COLRv1 glyph as text from its outline. CoreText's color glyph check counts
-    // COLRv1 paints, so it draws the glyph as emoji.
-    let expected = cfg_select! {
-        target_os = "macos" => ColorGlyphDrawing::Emoji,
-        _ => ColorGlyphDrawing::Text,
-    };
+    // CoreText's color glyph check counts COLRv1 paints, so it draws the glyph as emoji.
+    let expected = ColorGlyphDrawing::Emoji;
 
     let text_system = gpui_platform::current_text_system();
     text_system.add_fonts(vec![Cow::Borrowed(COLOR_V1_FONT)])?;
@@ -1727,7 +1555,6 @@ fn text_system_with_ibm_plex() -> Result<Arc<dyn PlatformTextSystem>> {
 }
 
 /// The ids of every glyph in `layout`, in order.
-#[cfg(any(target_os = "macos", target_os = "windows"))]
 fn glyph_ids(layout: &LineLayout) -> Vec<GlyphId> {
     layout
         .runs

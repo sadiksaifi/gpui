@@ -1,12 +1,11 @@
 use crate::{
     Action, AnyView, AnyWindowHandle, App, AppCell, AppContext, AsyncApp, AvailableSpace,
-    BackgroundExecutor, BorrowAppContext, Bounds, Capslock, ClipboardItem, Decorations, DisplayId,
-    DrawPhase, Drawable, Element, Empty, EntityId, EventEmitter, ExternalDragPayload,
-    ForegroundExecutor, Global, InputEvent, KeyEvent, Keystroke, Modifiers, ModifiersChangedEvent,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, NativeKeyEvent, Pixels, Platform,
-    PlatformTextSystem, Point, Render, Result, SharedString, Size, SystemNotification,
-    SystemNotificationResponse, Task, TestDispatcher, TestPlatform, TestWindow, TestWindowRequest,
-    TextSystem, VisualContext, Window, WindowBounds, WindowButtonLayout, WindowControls,
+    BackgroundExecutor, BorrowAppContext, Bounds, Capslock, ClipboardItem, DisplayId, DrawPhase,
+    Drawable, Element, Empty, EntityId, EventEmitter, ExternalDragPayload, ForegroundExecutor,
+    Global, InputEvent, Keystroke, Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, Pixels, Platform, PlatformTextSystem, Point, Render, Result,
+    SharedString, Size, SystemNotification, SystemNotificationResponse, Task, TestDispatcher,
+    TestPlatform, TestWindow, TestWindowRequest, TextSystem, VisualContext, Window, WindowBounds,
     WindowHandle, WindowOptions, WindowVisibility, app::GpuiMode, window::ElementArenaScope,
 };
 use anyhow::{anyhow, bail};
@@ -435,11 +434,6 @@ impl TestAppContext {
         self.test_platform.opened_path.borrow().clone()
     }
 
-    /// Returns the application identity configured during this test.
-    pub fn app_identity(&self) -> Option<(SharedString, SharedString)> {
-        self.test_platform.app_identity()
-    }
-
     /// Returns all system notifications shown during this test, in order.
     pub fn shown_system_notifications(&self) -> Vec<SystemNotification> {
         self.test_platform.shown_system_notifications()
@@ -476,16 +470,6 @@ impl TestAppContext {
             .simulate_visibility_change(visibility);
     }
 
-    /// Simulates the platform changing how the window is decorated.
-    pub fn simulate_window_decorations_change(
-        &self,
-        window_handle: AnyWindowHandle,
-        decorations: Decorations,
-    ) {
-        self.test_window(window_handle)
-            .simulate_decorations_change(decorations);
-    }
-
     /// Simulates connecting a display.
     pub fn simulate_display_added(
         &self,
@@ -516,26 +500,6 @@ impl TestAppContext {
             .simulate_display_refresh_interval_change(display_id, refresh_interval);
     }
 
-    /// Simulates whether a client-decorated window can carry a transparent shadow gutter.
-    pub fn simulate_transparent_client_frame_support(
-        &self,
-        window_handle: AnyWindowHandle,
-        supported: bool,
-    ) {
-        self.test_window(window_handle)
-            .simulate_transparent_client_frame_support(supported);
-    }
-
-    /// Simulates a native interactive-resize transition.
-    pub fn simulate_window_live_resize_change(
-        &self,
-        window_handle: AnyWindowHandle,
-        resizing: bool,
-    ) {
-        self.test_window(window_handle)
-            .simulate_live_resize_change(resizing);
-    }
-
     /// Simulates visible viewport changes without resizing the window's layout area.
     pub fn simulate_window_visual_viewport_change(
         &self,
@@ -563,24 +527,6 @@ impl TestAppContext {
     ) -> Vec<Point<Pixels>> {
         self.test_window(window_handle)
             .traffic_light_position_updates()
-    }
-
-    /// Simulates the platform changing which window controls it supports, then
-    /// runs until parked so the window's appearance observers have run.
-    pub fn simulate_window_controls(
-        &self,
-        window_handle: AnyWindowHandle,
-        window_controls: WindowControls,
-    ) {
-        self.test_window(window_handle)
-            .simulate_window_controls(window_controls);
-        self.run_until_parked();
-    }
-
-    /// Simulates the desktop changing its window button layout, which
-    /// [`App::button_layout`] then reports, and notifies every open window.
-    pub fn simulate_button_layout(&self, layout: Option<WindowButtonLayout>) {
-        self.test_platform.simulate_button_layout(layout);
     }
 
     /// Simulates a screen reader connecting to the window, then runs until
@@ -1142,21 +1088,6 @@ impl VisualTestContext {
         self.simulate_window_scale_factor_change(self.window, scale_factor)
     }
 
-    /// Simulates the platform configuring this window's decorations, then runs
-    /// until parked.
-    pub fn simulate_decorations(&self, decorations: Decorations) {
-        self.cx
-            .simulate_window_decorations_change(self.window, decorations);
-        self.cx.run_until_parked();
-    }
-
-    /// Simulates the platform changing which window controls it supports, then
-    /// runs until parked.
-    pub fn simulate_window_controls(&self, window_controls: WindowControls) {
-        self.cx
-            .simulate_window_controls(self.window, window_controls);
-    }
-
     /// Simulates a screen reader connecting to this window, then runs until
     /// parked. See [`TestAppContext::activate_accessibility`].
     pub fn activate_accessibility(&self) {
@@ -1240,19 +1171,6 @@ impl VisualTestContext {
     pub fn simulate_event<E: InputEvent>(&mut self, event: E) {
         self.test_window(self.window)
             .simulate_input(event.to_platform_input());
-        self.background_executor.run_until_parked();
-    }
-
-    /// Simulate a key event from the platform along with the platform facts it carries, as
-    /// [`Window::native_key_event`] reports them during dispatch.
-    /// Make sure you've called [VisualTestContext::draw] first!
-    pub fn simulate_native_key_event<E: KeyEvent>(
-        &mut self,
-        event: E,
-        native_key_event: NativeKeyEvent,
-    ) {
-        self.test_window(self.window)
-            .simulate_native_key_input(event.to_platform_input(), native_key_event);
         self.background_executor.run_until_parked();
     }
 
@@ -1603,22 +1521,8 @@ mod tests {
     }
 
     #[gpui::test]
-    async fn test_system_notifications_require_identity_and_replace_matching_tags(
-        cx: &mut TestAppContext,
-    ) {
+    async fn test_system_notifications_replace_matching_tags(cx: &mut TestAppContext) {
         cx.update(|cx| {
-            cx.show_system_notification(SystemNotification {
-                tag: "thread-1".into(),
-                title: "Task started".into(),
-                body: "Running tests".into(),
-                actions: Vec::new(),
-            });
-        });
-        assert!(cx.shown_system_notifications().is_empty());
-        assert!(cx.delivered_system_notifications().is_empty());
-
-        cx.update(|cx| {
-            cx.set_app_identity("com.example.tasks", "Tasks");
             cx.show_system_notification(SystemNotification {
                 tag: "thread-1".into(),
                 title: "Task started".into(),
@@ -1636,10 +1540,6 @@ mod tests {
             });
         });
 
-        assert_eq!(
-            cx.app_identity(),
-            Some(("com.example.tasks".into(), "Tasks".into()))
-        );
         assert_eq!(cx.shown_system_notifications().len(), 2);
         assert_eq!(
             cx.delivered_system_notifications(),
@@ -1721,7 +1621,6 @@ mod tests {
     #[gpui::test]
     async fn test_system_notification_response_handler_can_reenter_app(cx: &mut TestAppContext) {
         cx.update(|cx| {
-            cx.set_app_identity("com.example.tasks", "Tasks");
             cx.show_system_notification(SystemNotification {
                 tag: "thread-1".into(),
                 title: "Task finished".into(),

@@ -1024,13 +1024,7 @@ impl Render for TextPanelRoot {
 /// Whether this build shapes and rasterizes text with the platform's real text system.
 /// Without it, text workloads paint no glyphs, so they are skipped rather than measured.
 fn text_shaping_available() -> bool {
-    if cfg!(all(
-        target_os = "linux",
-        not(any(feature = "x11", feature = "wayland"))
-    )) {
-        eprintln!("text benchmarks require x11 or wayland on Linux for production text shaping");
-        false
-    } else if cfg!(all(target_os = "macos", not(feature = "font-kit"))) {
+    if cfg!(all(target_os = "macos", not(feature = "font-kit"))) {
         eprintln!("text benchmarks require font-kit on macOS for production text shaping");
         false
     } else {
@@ -1053,12 +1047,8 @@ fn text_panel_updates(panel_count: &usize, cx: &mut BenchAppContext) {
 
 /// A monospace family the text workloads name explicitly, so they measure shaping and
 /// rasterization with one known font rather than whatever the platform's `monospace`
-/// fallback resolves to. Linux machines must install it; macOS and Windows ship theirs.
-const INSTALLED_FONT: &str = cfg_select! {
-    target_os = "macos" => "Menlo",
-    target_os = "windows" => "Consolas",
-    _ => "Noto Sans Mono",
-};
+/// fallback resolves to. macOS ships it.
+const INSTALLED_FONT: &str = "Menlo";
 
 /// Fails setup, before anything is measured, if the named font would fall back to another
 /// family: the workload would then measure a different font than its name says.

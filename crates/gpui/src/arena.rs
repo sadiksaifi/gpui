@@ -132,8 +132,7 @@ impl Arena {
 
     /// Drops all allocations and resets the arena, unless a scope is still active.
     ///
-    /// When a draw triggers a nested draw (e.g. re-entrant window procedure
-    /// invocations on Windows, or opening a window from within a draw), the nested
+    /// When a draw triggers a nested draw (e.g. opening a window from within a draw), the nested
     /// draw's clear must not free memory the outer draw still references, so it is
     /// deferred: the outer draw's own clear will drop both draws' allocations.
     pub(crate) fn clear(&mut self) {

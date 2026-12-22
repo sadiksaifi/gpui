@@ -7,7 +7,7 @@ use gpui::{
     PlatformInput, Point, Size, Window, rgb,
 };
 
-/// Every scale factor a scene can render at. 1.25 and 1.5 are common on Windows, and the
+/// Every scale factor a scene can render at. The
 /// fractional factors are where pixel snapping differs most between backends.
 pub const SCALE_FACTORS: [ScaleFactor; 4] = [
     ScaleFactor(1.0),
