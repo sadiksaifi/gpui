@@ -187,7 +187,6 @@ fn compare(
     };
     let PixelDifference {
         differing_pixels,
-        total_pixels: _,
         max_channel_difference,
         image: difference,
     } = difference;
