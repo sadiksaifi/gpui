@@ -5,7 +5,7 @@ version = 4
 [[package]]
 name = "accesskit"
 version = "0.25.2"
-source = "git+https://github.com/sadiksaifi/accesskit?rev=ef96cacbce3abb7051026c1a1a964fa822f3e598#ef96cacbce3abb7051026c1a1a964fa822f3e598"
+source = "git+https://github.com/sadiksaifi/accesskit?rev=f18fae16876a7fa481ad1a80dfa7493c448197a6#f18fae16876a7fa481ad1a80dfa7493c448197a6"
 dependencies = [
  "enumn",
  "uuid",
@@ -14,7 +14,7 @@ dependencies = [
 [[package]]
 name = "accesskit_consumer"
 version = "0.39.3"
-source = "git+https://github.com/sadiksaifi/accesskit?rev=ef96cacbce3abb7051026c1a1a964fa822f3e598#ef96cacbce3abb7051026c1a1a964fa822f3e598"
+source = "git+https://github.com/sadiksaifi/accesskit?rev=f18fae16876a7fa481ad1a80dfa7493c448197a6#f18fae16876a7fa481ad1a80dfa7493c448197a6"
 dependencies = [
  "accesskit",
  "hashbrown 0.17.2",
@@ -23,7 +23,7 @@ dependencies = [
 [[package]]
 name = "accesskit_macos"
 version = "0.27.3"
-source = "git+https://github.com/sadiksaifi/accesskit?rev=ef96cacbce3abb7051026c1a1a964fa822f3e598#ef96cacbce3abb7051026c1a1a964fa822f3e598"
+source = "git+https://github.com/sadiksaifi/accesskit?rev=f18fae16876a7fa481ad1a80dfa7493c448197a6#f18fae16876a7fa481ad1a80dfa7493c448197a6"
 dependencies = [
  "accesskit",
  "accesskit_consumer",
