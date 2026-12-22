@@ -264,7 +264,6 @@ pub(crate) struct IosWindowState {
     visibility: Cell<WindowVisibility>,
     visibility_callback: CallbackSlot<Box<dyn FnMut(WindowVisibility)>>,
     /// Callback for hover status changes (not really applicable on iOS)
-    hover_status_callback: CallbackSlot<Box<dyn FnMut(bool)>>,
     /// Callback for resize events
     resize_callback: CallbackSlot<Box<dyn FnMut(Size<Pixels>, f32)>>,
     display_id: Cell<DisplayId>,
@@ -431,7 +430,6 @@ impl IosWindow {
             active_status_callback: CallbackSlot::default(),
             visibility: Cell::new(WindowVisibility::Visible),
             visibility_callback: CallbackSlot::default(),
-            hover_status_callback: CallbackSlot::default(),
             resize_callback: CallbackSlot::default(),
             moved_callback: CallbackSlot::default(),
             should_close_callback: CallbackSlot::default(),
@@ -920,11 +918,6 @@ impl PlatformWindow for IosWindow {
         self.window.isKeyWindow()
     }
 
-    fn is_hovered(&self) -> bool {
-        // Hover isn't really applicable on iOS
-        false
-    }
-
     fn set_title(&mut self, _title: &str) {
         // iOS apps don't have window titles
     }
@@ -971,10 +964,6 @@ impl PlatformWindow for IosWindow {
 
     fn on_visibility_change(&self, callback: Box<dyn FnMut(WindowVisibility)>) {
         self.visibility_callback.set(callback);
-    }
-
-    fn on_hover_status_change(&self, callback: Box<dyn FnMut(bool)>) {
-        self.hover_status_callback.set(callback);
     }
 
     fn on_resize(&self, callback: Box<dyn FnMut(Size<Pixels>, f32)>) {

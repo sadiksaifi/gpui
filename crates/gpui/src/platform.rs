@@ -167,24 +167,13 @@ impl ActivityGuard {
     }
 }
 
-/// The graphical session to connect to. Carries nothing yet.
-#[derive(Clone, Debug, Default)]
-pub struct GraphicalEnvironment;
-
-impl GraphicalEnvironment {
-    /// Returns the environment of this process's graphical session.
-    pub fn detect() -> Self {
-        Self
-    }
-}
-
-/// A display mode for [`App::request_windowing`] to switch to.
-#[derive(Clone, Debug)]
+/// A windowing mode for [`App::request_windowing`] to switch to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WindowingRequest {
-    /// No display server. Windows lay out and handle input but draw nothing.
+    /// Run without a Dock icon or menu bar.
     Headless,
-    /// Connected to the display server that the environment names.
-    Windowed(GraphicalEnvironment),
+    /// Run as an ordinary app with a Dock icon and menu bar.
+    Windowed,
 }
 
 pub use platform_info::{OperatingSystem, PlatformInfo, PlatformTarget};
@@ -206,11 +195,11 @@ pub trait Platform: 'static {
 
     fn run(&self, on_finish_launching: Box<dyn 'static + FnOnce()>);
     fn quit(&self);
-    /// Switches a capable platform between headless and windowed modes. See
-    /// [`App::request_windowing`].
     /// Sets the windowing mode the platform starts in. Called before `run`. See
     /// [`Application::with_windowing`].
     fn set_initial_windowing(&self, _request: WindowingRequest) {}
+    /// Switches a capable platform between headless and windowed modes. See
+    /// [`App::request_windowing`].
     fn request_windowing(&self, _request: WindowingRequest) -> Task<anyhow::Result<()>> {
         Task::ready(Err(anyhow::anyhow!(
             "this platform cannot switch between headless and windowed modes"
@@ -370,10 +359,9 @@ pub trait Platform: 'static {
         _ = callback;
     }
 
-    /// The environment of the display server a platform that can switch windowing modes is
-    /// connected to. See [`App::graphical_environment`].
-    fn graphical_environment(&self) -> Option<GraphicalEnvironment> {
-        None
+    /// Whether the platform is in headless mode. See [`App::is_headless`].
+    fn is_headless(&self) -> bool {
+        false
     }
     fn app_path(&self) -> Result<PathBuf>;
     fn path_for_auxiliary_executable(&self, name: &str) -> Result<PathBuf>;
@@ -828,7 +816,6 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     /// The current [`WindowVisibility`]. Read once when the window is created;
     /// afterwards changes arrive through [`Self::on_visibility_change`].
     fn visibility(&self) -> WindowVisibility;
-    fn is_hovered(&self) -> bool;
     fn background_appearance(&self) -> WindowBackgroundAppearance;
     fn set_title(&mut self, title: &str);
     fn set_background_appearance(&self, background_appearance: WindowBackgroundAppearance);
@@ -855,7 +842,6 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     /// transitions are reported; the callback runs on the main thread outside
     /// of any window update.
     fn on_visibility_change(&self, callback: Box<dyn FnMut(WindowVisibility)>);
-    fn on_hover_status_change(&self, callback: Box<dyn FnMut(bool)>);
     fn on_resize(&self, callback: Box<dyn FnMut(Size<Pixels>, f32)>);
     fn on_moved(&self, callback: Box<dyn FnMut()>);
     /// Registers the callback invoked when the window moves to another

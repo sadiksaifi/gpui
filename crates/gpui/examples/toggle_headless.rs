@@ -9,9 +9,8 @@ use std::{
 
 #[cfg(not(target_family = "wasm"))]
 use gpui::{
-    AnyWindowHandle, App, AppContext as _, AsyncApp, Context, Entity, GraphicalEnvironment,
-    QuitMode, Render, Subscription, TitlebarOptions, Window, WindowOptions, WindowingRequest, div,
-    prelude::*,
+    AnyWindowHandle, App, AppContext as _, AsyncApp, Context, Entity, QuitMode, Render,
+    Subscription, TitlebarOptions, Window, WindowOptions, WindowingRequest, div, prelude::*,
 };
 
 #[cfg(not(target_family = "wasm"))]
@@ -150,9 +149,7 @@ fn handle_command(
             });
         }
         "open" => {
-            return Ok(Some(WindowingRequest::Windowed(
-                GraphicalEnvironment::detect(),
-            )));
+            return Ok(Some(WindowingRequest::Windowed));
         }
         "close" => {
             let window = todos.update(cx, |todos, _| todos.window.take());
@@ -180,22 +177,23 @@ async fn run_command(
     match cx.update(|cx| handle_command(&command, todos, cx))? {
         None => return Ok(()),
         Some(request @ WindowingRequest::Headless) => {
-            if cx.update(|cx| cx.graphical_environment()).is_some() {
+            if !cx.update(|cx| cx.is_headless()) {
                 cx.update(|cx| cx.request_windowing(request)).await?;
             }
         }
-        Some(request @ WindowingRequest::Windowed(_)) => {
+        Some(request @ WindowingRequest::Windowed) => {
             // Switching fails while windowed, so `open` then just opens the window.
-            if cx.update(|cx| cx.graphical_environment()).is_none() {
+            if cx.update(|cx| cx.is_headless()) {
                 cx.update(|cx| cx.request_windowing(request)).await?;
             }
             open_window(todos, cx).await?;
         }
     }
-    let mode = cx.update(|cx| match cx.graphical_environment() {
-        None => "headless",
-        Some(_) => "windowed",
-    });
+    let mode = if cx.update(|cx| cx.is_headless()) {
+        "headless"
+    } else {
+        "windowed"
+    };
     println!("mode: {mode}");
     Ok(())
 }

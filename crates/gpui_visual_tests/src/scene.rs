@@ -361,7 +361,6 @@ impl FrameContext<'_> {
         self.dispatch(PlatformInput::KeyDown(gpui::KeyDownEvent {
             keystroke: keystroke.clone(),
             is_held: false,
-            prefer_character_input: false,
         }))?;
         self.dispatch(PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke }))
     }

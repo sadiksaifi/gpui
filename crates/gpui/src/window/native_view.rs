@@ -482,7 +482,6 @@ mod tests {
         let press = |keystroke: &'static str| KeyDownEvent {
             keystroke: Keystroke::parse(keystroke).unwrap(),
             is_held: false,
-            prefer_character_input: false,
         };
         let actions = |cx: &mut TestAppContext| {
             window
